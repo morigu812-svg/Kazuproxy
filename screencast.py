@@ -1,0 +1,231 @@
+"""CDP rendering of approved, read-only websites. No public CDP endpoint."""
+import asyncio
+import secrets
+import time
+import app
+
+FRAME_WAIT = 4
+FRAME_LIMIT = 1_800_000
+
+class CastPage:
+    def __init__(self, context, page):
+        self.context = context
+        self.page = page
+        self.cdp = None
+        self.started = False
+        self.closed = False
+        self.stream = secrets.token_hex(12)
+        self.seq = 0
+        self.latest = None
+        self.updated = asyncio.Event()
+        self.action_lock = asyncio.Lock()
+
+    @classmethod
+    async def create(cls, browser):
+        context = await browser.new_context(
+            viewport={"width": app.W, "height": app.H}, device_scale_factor=1,
+            service_workers="block", accept_downloads=False, java_script_enabled=False)
+        try:
+            async def restrict(route):
+                if app.approved_url(route.request.url) and route.request.method in ("GET", "HEAD"):
+                    await route.continue_()
+                else:
+                    await route.abort()
+            async def deny_socket(ws):
+                await ws.close()
+            await context.route("**/*", restrict)
+            await context.route_web_socket("**/*", deny_socket)
+            page = await context.new_page()
+            async def deny_popup(p):
+                if p != page:
+                    await p.close()
+            async def deny_download(d):
+                await d.cancel()
+            context.on("page", deny_popup)
+            page.on("download", deny_download)
+            page.set_default_timeout(5000)
+            page.set_default_navigation_timeout(12000)
+            return cls(context, page)
+        except BaseException:
+            await context.close()
+            raise
+
+    async def on_frame(self, event):
+        # Keep only the newest image, regardless of how slowly the client reads.
+        try:
+            image = event.get("data")
+            url = self.page.url
+            if (not self.closed and (url == "about:blank" or app.approved_url(url))
+                    and isinstance(image, str) and 0 < len(image) <= FRAME_LIMIT):
+                self.seq += 1
+                self.latest = {"stream": self.stream, "seq": self.seq, "image": image, "url": url}
+                self.updated.set()
+        finally:
+            # Acknowledge every event, including discarded frames.
+            if self.cdp and not self.closed:
+                try:
+                    await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
+                except Exception:
+                    pass
+
+    async def start_cast(self):
+        if self.started:
+            return
+        self.cdp = await self.context.new_cdp_session(self.page)
+        self.cdp.on("Page.screencastFrame", self.on_frame)
+        try:
+            await asyncio.wait_for(self.cdp.send("Page.startScreencast", {
+                "format": "jpeg", "quality": 75, "maxWidth": app.W,
+                "maxHeight": app.H, "everyNthFrame": 1
+            }), timeout=8)
+        except BaseException:
+            await self.cdp.detach()
+            self.cdp = None
+            raise
+        self.started = True
+
+    async def frame(self, stream, after, wait=FRAME_WAIT):
+        deadline = time.monotonic() + wait
+        while not self.closed:
+            latest = self.latest
+            if latest and (stream != self.stream or latest["seq"] > after):
+                return latest
+            self.updated.clear()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                await asyncio.wait_for(self.updated.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                break
+        if self.closed:
+            return {"inactive": True}
+        return {"unchanged": True, "stream": self.stream, "seq": self.seq}
+
+    async def perform(self, data):
+        if self.closed:
+            raise ValueError("閲覧セッションが終了しました。")
+        if self.action_lock.locked():
+            raise ValueError("前の操作を処理中です。")
+        async with self.action_lock:
+            if self.closed:
+                raise ValueError("閲覧セッションが終了しました。")
+            action = data.get("action")
+            p = self.page
+            warning = ""
+            if action == "navigate":
+                url = data.get("url")
+                if not app.approved_url(url):
+                    raise ValueError("許可リストに含まれるHTTPSサイトのみ閲覧できます。")
+                await p.goto(url, wait_until="domcontentloaded")
+            elif action == "click":
+                x, y = data.get("x"), data.get("y")
+                if (type(x) not in (int, float) or type(y) not in (int, float)
+                        or not (0 <= x < app.W and 0 <= y < app.H)):
+                    raise ValueError("操作位置が不正です。")
+                hit = await p.evaluate("""([x,y]) => {
+                    const e=document.elementFromPoint(x,y);
+                    const a=e && e.closest('a[href]');
+                    return a && a.href;
+                }""", [x, y])
+                if hit and app.approved_url(hit):
+                    await p.goto(hit, wait_until="domcontentloaded")
+                elif hit:
+                    warning = "リンク先は閲覧許可の対象外です。"
+            elif action == "back":
+                await p.go_back(wait_until="domcontentloaded")
+            elif action == "forward":
+                await p.go_forward(wait_until="domcontentloaded")
+            elif action == "reload":
+                await p.reload(wait_until="domcontentloaded")
+            elif action == "scroll":
+                delta = data.get("delta")
+                if type(delta) not in (int, float) or not -1400 <= delta <= 1400:
+                    raise ValueError("スクロール量が不正です。")
+                await p.mouse.move(app.W / 2, app.H / 2)
+                await p.mouse.wheel(0, delta)
+            else:
+                raise ValueError("未対応の操作です。")
+            if p.url != "about:blank" and not app.approved_url(p.url):
+                self.latest = None
+                await p.goto("about:blank")
+                raise ValueError("許可外への移動を中止しました。")
+            await self.start_cast()
+            return {"url": p.url, "title": (await p.title())[:200],
+                    "warning": warning, "stream": self.stream}
+
+    async def close(self):
+        async with self.action_lock:
+            if self.closed:
+                return
+            self.closed = True
+            self.latest = None
+            self.updated.set()
+            if self.cdp:
+                try:
+                    await asyncio.wait_for(self.cdp.send("Page.stopScreencast"), timeout=3)
+                except Exception:
+                    pass
+            await self.context.close()
+
+class CastPool:
+    def __init__(self, factory=None):
+        self.sessions = {}
+        self.lock = asyncio.Lock()
+        self.pw = None
+        self.browser = None
+        self.factory = factory
+
+    async def acquire(self, sid):
+        async with self.lock:
+            if sid in self.sessions:
+                return self.sessions[sid]
+            if len(self.sessions) >= app.MAX_SESSIONS:
+                raise ValueError("同時利用の上限に達しています。")
+            if self.factory:
+                page = await self.factory()
+            else:
+                if self.browser is None:
+                    from playwright.async_api import async_playwright
+                    self.pw = await async_playwright().start()
+                    try:
+                        self.browser = await self.pw.chromium.launch(
+                            headless=True, chromium_sandbox=True,
+                            args=["--disable-background-networking", "--disable-quic",
+                                  "--disable-dev-shm-usage"])
+                    except BaseException:
+                        await self.pw.stop()
+                        self.pw = None
+                        raise
+                try:
+                    page = await CastPage.create(self.browser)
+                except BaseException:
+                    if not self.sessions:
+                        await self.shutdown_browser()
+                    raise
+            self.sessions[sid] = page
+            return page
+
+    async def release(self, sid):
+        async with self.lock:
+            page = self.sessions.pop(sid, None)
+            if page:
+                try:
+                    await page.close()
+                finally:
+                    if not self.sessions:
+                        await self.shutdown_browser()
+
+    async def shutdown_browser(self):
+        browser, pw = self.browser, self.pw
+        self.browser = self.pw = None
+        try:
+            if browser:
+                await browser.close()
+        finally:
+            if pw:
+                await pw.stop()
+
+    async def close(self):
+        for sid in list(self.sessions):
+            await self.release(sid)

@@ -19,19 +19,20 @@ Renderには公開HTML/CSS/JSと公開API URLのみ配置します。パスワ�
 
 専用の非特権Linuxユーザー・Python仮想環境・保守済みPlaywrightとChromium（サンドボックス有効）を使用してください。ネットワーク側の隔離とアクセス制御を構成・検証してから公開してください。
 
-- 起動: `python static_api.py`
+- 依存ライブラリ: `pip install -r requirements-oracle.txt`、承認済みの Chromium を導入してサンドボックスを有効にする。
+- 起動: `python screencast_api.py`
 - `KAZUPROXY_STATIC_ORIGIN`: 実際のRenderサイトのHTTPSオリジン（末尾スラッシュなし、完全一致）
 - `BROWSER_PASSWORD`: 16文字以上の強い共有パスワード（Oracleのみに保管）
 - `APPROVED_HOSTS`: 管理者から明示的に許可された正確なホスト名のリスト（初期値 example.org）
 - `MAX_SESSIONS`: 1〜5、初期値5
 - `PORT`: 初期値18083（ループバックのみ待受）
 
-TLS入口では /api/login、/api/session、/api/action、/api/logout のPOST/OPTIONSだけを公開し、レート制限、ボディサイズ制限、タイムアウト、ログの秘密情報除外を設定。プライベート・ループバック・リンクローカル・メタデータ宛などへのChromiumの通信を独立したネットワーク制御で拒否し、リダイレクト・DNS再束縛も含めて検証してください。アプリ内のURL制御だけで公開しないでください。アクセスの許可されたサイトとネットワークでのみ使用してください。
+TLS入口では /api/login、/api/session、/api/action、/api/frame、/api/logout のPOST/OPTIONSだけを公開し、レート制限、ボディサイズ制限、タイムアウト、ログの秘密情報除外を設定。プライベート・ループバック・リンクローカル・メタデータ宛などへのChromiumの通信を独立したネットワーク制御で拒否し、リダイレクト・DNS再束縛も含めて検証してください。アプリ内のURL制御だけで公開しないでください。アクセスの許可されたサイトとネットワークでのみ使用してください。
 
 認証・CORS・セッションはOracleで管理。許可されたRenderオリジンだけにCORS応答を返し、短寿命のランダムなセッショントークンで各操作を認証します。フロントではタブ単位のsessionStorage（利用不可ならメモリのみ）を使用し、第三者Cookieは不要です。ログアウト・5分間無操作・1時間経過でセッションを失効させます。
 
-最大5つの独立したChromium BrowserContextでCookie、画面、閲覧履歴を分離します。省CPUのため操作は直列処理。WebページのJavaScript、フォーム送信、ダウンロードは無効。Safari等のアドレスバーはRenderのままで、ページ内のアドレス欄に実際の閲覧先を表示します。1GB VMで5人同時の性能を保証するものではありません。
+最大5つの独立したChromium BrowserContextでCookie、画面、閲覧履歴を分離します。CDP Screencastで描画イベントを受信し、各セッションの最新JPEGフレームだけ保持します。HTTPSの長時間待機型フレーム取得（最大4秒待機）と操作APIを分離し、変更のない画面の画像は再送しません。クライアントは約11fps以下を目標に取得します（実測ではなく90ms間隔の上限目安）。セッションごとに操作を直列化し、別の利用者の操作と画面受信は並行処理します。画面受信のみでは無操作期限を延長しません。非表示タブでは受信を停止します。CDPの接続口は外部公開せず、許可リストと認証を維持します。WebページのJavaScript、フォーム送信、ダウンロードは無効。Safari等のアドレスバーはRenderのままで、ページ内のアドレス欄に実際の閲覧先を表示します。1GB VMで5人同時の性能を保証するものではありません。
 
-旧Web Service用のapp.pyとルートの画面ファイルは互換用に残しています。Static構成ではそれらのWeb Serviceを起動する必要はありません。
+旧Web Service用のapp.pyと旧静的API static_api.py は互換・共通処理用に残しています。CDP版では screencast_api.py を起動してください。Renderの公開設定は変更不要です。
 
 現時点は未デプロイの試作版。Oracleの旧サービス停止、TLS・ネットワーク隔離、5人同時の動作確認が別途必要です。
