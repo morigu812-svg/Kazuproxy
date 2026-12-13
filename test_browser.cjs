@@ -84,3 +84,18 @@ test("Repeat only the empty Render probe on temporary failure",async()=>{
  await run('selectRoute(new AbortController().signal)');
  assert.ok(run('probes.length===3&&probes[2][0]===window.location.origin+"/api/session"&&probes.every(([,o])=>o.body==="{}"&&!o.headers.Authorization)'));
 });
+test("Reuse a validated Render probe without sending user data",async()=>{
+ const {run}=setup("https://kazuproxy.onrender.com");
+ run('window.location={origin:api};document.hidden=false;let sent=[];fetch=async(u,o)=>{sent.push(o);return {status:401,json:async()=>({error:"expired"})}}; warmRender();warmRender()');
+ await run("selectRoute(new AbortController().signal)");
+ assert.ok(run('sent.length===1&&sent[0].body==="{}"&&!sent[0].headers.Authorization&&warmProbe===null'));
+});
+test("Scroll events coalesce during a pending action",async()=>{
+ const {run}=setup();
+ run('active=true;token="t";let sent=[],finish;fetch=async(u,o)=>{sent.push(JSON.parse(o.body));if(sent.length===1)await new Promise(resolve=>finish=resolve);return {ok:true,status:200,json:async()=>({})}};let task=action({action:"click",x:1,y:1});enqueueScroll(20);enqueueScroll(30)');
+ await run('pause(30)');
+ assert.ok(run('pendingScroll===50&&!scrollTimer&&sent.length===1'));
+ await run("finish();task");
+ await run('pause(30)');
+ assert.ok(run('sent.length===2&&sent[1].delta===50'));
+});

@@ -6,9 +6,38 @@ let busy=false, token="", active=false, stream="", seq=0, frameController=null, 
 let renderedUrl="", lastStatus="";
 // Check the public session endpoint without sending the destination or a token.
 // Only an unauthenticated JSON 401 confirms that the expected API is answering.
+// Warm only the same-origin endpoint. No session, URL or typed text is sent.
+let warmProbe=null;
+function warmRender(){
+ const origin="https://kazuproxy.onrender.com";
+ if(document.hidden||token||busy||window.location?.origin!==origin||configuredApi!==origin)return;
+ if(warmProbe&&Date.now()-warmProbe.started<30000)return;
+ const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),4000);
+ const probe={started:Date.now(),ctrl};
+ warmProbe=probe;
+ probe.ready=fetch(origin+"/api/session",{method:"POST",credentials:"omit",cache:"no-store",
+  redirect:"error",referrerPolicy:"origin",signal:ctrl.signal,body:"{}",
+  headers:{"Content-Type":"application/json","X-Browser-Request":"1"}})
+  .then(async r=>r.status===401&&typeof (await r.json())?.error==="string")
+  .catch(()=>false).then(ok=>{
+   clearTimeout(timer);
+   if(!ok&&warmProbe===probe)warmProbe=null;
+   return ok;
+  });
+}
 async function selectRoute(signal){
  const render="https://kazuproxy.onrender.com",direct="https://linkbase-osaka.81e1ce4d.nip.io";
  if(window.location?.origin!==render||![direct,render].includes(configuredApi))return;
+ const probe=warmProbe;
+ warmProbe=null;
+ if(probe&&Date.now()-probe.started<30000){
+  if(await Promise.race([probe.ready,pause(150).then(()=>false)])){
+   if(!signal.aborted)api=render;
+   return;
+  }
+  probe.ctrl.abort();
+  if(signal.aborted)return;
+ }
  const routes=[render,direct],results=["",""],ctrl=new AbortController();
  const cancel=()=>ctrl.abort();
  if(signal.aborted)return;
@@ -101,7 +130,7 @@ function startFrames(){
     if(d.inactive){active=false;stream="";seq=0;screen.removeAttribute("src");screen.hidden=true;status.textContent="URLを開き直してください。";break;}
     paintFrame(d);retry=400;
     if(!busy&&status.textContent==="画面の接続を再試行中…")status.textContent=lastStatus;
-    await pause(90);
+    if(!d.image)await pause(90);
    }catch(e){
     if(controller.signal.aborted||!token)break;
     if(!busy)status.textContent="画面の接続を再試行中…";
@@ -271,7 +300,7 @@ async function action(data){
   active=true;startFrames();
  }catch(e){
   if(!ctrl.signal.aborted){status.textContent=e.message;$("#fallback").hidden=!current().url;}
- }finally{if(controller===ctrl){busy=false;controller=null;loading(false);}}
+ }finally{if(controller===ctrl){busy=false;controller=null;loading(false);if(pendingScroll&&!scrollTimer)scrollTimer=setTimeout(flushScroll,0);}}
 }
 const video=$("#player video");
 function closeMovie(){
@@ -308,15 +337,15 @@ document.querySelectorAll("[data-key]").forEach(b=>b.onclick=()=>inputAction({ac
 function enqueueScroll(delta){
  if(!active||!Number.isFinite(delta))return;
  pendingScroll=Math.max(-1400,Math.min(1400,pendingScroll+delta));
- if(!scrollTimer)scrollTimer=setTimeout(flushScroll,90);
+ if(!scrollTimer)scrollTimer=setTimeout(flushScroll,16);
 }
 async function flushScroll(){
  scrollTimer=0;
  if(!active||!pendingScroll)return;
- if(busy){scrollTimer=setTimeout(flushScroll,90);return;}
+ if(busy)return;
  const delta=pendingScroll;pendingScroll=0;
  await action({action:"scroll",delta});
- if(pendingScroll&&!scrollTimer)scrollTimer=setTimeout(flushScroll,90);
+ if(pendingScroll&&!scrollTimer)scrollTimer=setTimeout(flushScroll,16);
 }
 document.querySelectorAll("[data-delta]").forEach(b=>b.onclick=()=>enqueueScroll(Number(b.dataset.delta)));
 screen.addEventListener("wheel",e=>{e.preventDefault();enqueueScroll(e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?700:1));},{passive:false});
@@ -441,7 +470,9 @@ document.addEventListener("keydown",e=>{
  if(id){e.preventDefault();$("#"+id).click();}
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopFrames();else startFrames();});
-window.addEventListener("pagehide",()=>{cancel();release();});
+window.addEventListener("pagehide",()=>{warmProbe?.ctrl.abort();warmProbe=null;cancel();release();});
 window.addEventListener("pageshow",e=>{if(e.persisted)switchTo(tab);});
 draw();
 if(current().url)go(current().url,true);
+else warmRender();
+for(const field of [urlInput,$("#term")])field.addEventListener("focus",warmRender);
