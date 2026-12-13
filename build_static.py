@@ -15,13 +15,14 @@ def build():
         shutil.rmtree(output)
     output.mkdir()
     policy = ("default-src 'none'; script-src 'self'; style-src 'self'; "
-              "img-src data:; media-src https:; base-uri 'none'; form-action 'none'; connect-src "
+              "img-src 'self' data:; manifest-src 'self'; media-src https:; base-uri 'none'; form-action 'none'; connect-src "
               + (api if api else "'none'"))
     html = (root / "static" / "index.html").read_text(encoding="utf-8")
     html = html.replace("<!-- KAZUPROXY_CSP -->",
         '<meta http-equiv="Content-Security-Policy" content="' + policy + '">')
     (output / "index.html").write_text(html, encoding="utf-8")
-    for name in ("app.js", "style.css"):
+    for name in ("app.js", "style.css", "compass.svg", "apple-touch-icon.png",
+                 "icon-32.png", "icon-192.png", "icon-512.png", "site.webmanifest"):
         shutil.copyfile(root / "static" / name, output / name)
     (output / "config.js").write_text("window.KAZUPROXY_API_URL = " + json.dumps(api) + ";\n", encoding="utf-8")
     print("Static build complete." if api else "Static build complete (Oracle URL not configured).")

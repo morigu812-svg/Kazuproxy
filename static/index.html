@@ -6,6 +6,11 @@
 <meta name="referrer" content="no-referrer">
 <title>Kazuproxy</title>
 <!-- KAZUPROXY_CSP -->
+<link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
+<link rel="icon" type="image/svg+xml" href="/compass.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Kazuproxy">
 <link rel="stylesheet" href="/style.css">
 <script src="/config.js" defer></script><script src="/app.js" defer></script>
 </head>
@@ -42,7 +47,7 @@
 <main id="browser">
 <datalist id="suggest"></datalist>
 <div id="landing">
-<svg class="rose" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="37" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M40 4v7M40 69v7M4 40h7M69 40h7" stroke="currentColor" stroke-width="3"/><path d="M60 17 47 47 33 33Z" fill="currentColor"/><path d="M20 63 33 33 47 47Z" fill="currentColor" opacity=".32"/><circle cx="40" cy="40" r="4" fill="white"/></svg>
+<img class="rose" src="/compass.svg" alt="">
 <h1>Kazuproxy</h1>
 <form id="search" autocomplete="off"><span aria-hidden="true">⚲</span><input id="term" list="suggest" type="search" aria-label="ウェブ検索" autocapitalize="none" required><button aria-label="検索">検索</button></form>
 <div id="choices"><select id="engine" aria-label="検索エンジン"><option>Google</option><option>DuckDuckGo</option><option>Bing</option><option>Wikipedia</option></select><button id="private">履歴を残さないタブ</button></div>
