@@ -131,6 +131,7 @@ class CastPage:
                 url = data.get("url")
                 if not reader.allowed(url):
                     raise ValueError("閲覧可能なHTTPSサイトのURLを入力してください。")
+                self.latest = None
                 await self.navigate(url)
             elif action == "click":
                 x, y = data.get("x"), data.get("y")
@@ -149,6 +150,19 @@ class CastPage:
                         await self.navigate(hit)
                     elif hit:
                         warning = "リンク先は閲覧許可の対象外です。"
+            elif action == "find":
+                query = data.get("query")
+                if not isinstance(query, str) or not 1 <= len(query.strip()) <= 128 or len(query)>128:
+                    raise ValueError("検索語は1〜128文字で入力してください。")
+                found = await p.evaluate("([q,b]) => window.find(q,false,b,true)",
+                                         [query, data.get("back") is True])
+                return {"found": found is True}
+            elif action == "read":
+                content = await p.evaluate("""() => {
+                    const el=document.querySelector('article,main,[role=main]') || document.body;
+                    return (el?.innerText || '').slice(0,50000);
+                }""")
+                return {"text": content[:50000] if isinstance(content,str) else ""}
             elif action in ("text","key") and self.reader:
                 editable = await p.evaluate("""() => {
                     const e=document.activeElement;

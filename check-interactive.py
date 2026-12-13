@@ -14,7 +14,7 @@ async def main():
             if kind=="document":
                 markup="""<meta charset=utf-8><input style="position:absolute;top:0;left:0;width:180px;height:40px">
                 <video muted playsinline src="/sample.webm"></video>
-                <script>document.title="JS OK";</script>"""
+                <article>Reading check</article><script>document.title="JS OK";</script>"""
                 return url,dict(status=200,body=markup,content_type="text/html")
             if kind=="media":
                 return url,dict(status=200,body=SAMPLE,content_type="video/webm")
@@ -22,6 +22,8 @@ async def main():
         cast.reader.fetch=fixture
         result=await cast.perform({"action":"navigate","url":"https://example.org/"})
         assert result["title"]=="JS OK"
+        assert "Reading check" in (await cast.perform({"action":"read"}))["text"]
+        assert (await cast.perform({"action":"find","query":"Reading check"}))["found"]
         await cast.perform({"action":"click","x":25,"y":20})
         await cast.perform({"action":"text","text":"日本語"})
         assert await cast.page.input_value("input")=="日本語"

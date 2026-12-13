@@ -60,3 +60,16 @@ class Interactive(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(data["body"],b"abc")
                 self.assertEqual(data["status"],status)
             self.assertEqual(get.call_args.kwargs["headers"]["Range"],"bytes=0-2097151")
+
+class Reading(unittest.IsolatedAsyncioTestCase):
+    async def test_read_and_find(self):
+        page=AsyncMock()
+        cast=CastPage(AsyncMock(),page)
+        page.evaluate.return_value=True
+        self.assertEqual(await cast.perform(dict(action="find", query="大阪",back=True)),{"found":True})
+        self.assertEqual(page.evaluate.await_args.args[1],["大阪",True])
+        for q in ["",None,"a"*129]:
+            with self.assertRaises(ValueError):
+                await cast.perform(dict(action="find",query=q))
+        page.evaluate.return_value="あ"*60000
+        self.assertEqual(len((await cast.perform(dict(action="read")))["text"]),50000)
