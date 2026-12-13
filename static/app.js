@@ -4,6 +4,36 @@ const configuredApi=window.KAZUPROXY_API_URL||"";
 let api=configuredApi;
 let busy=false, token="", active=false, stream="", seq=0, frameController=null, pendingScroll=0, scrollTimer=0;
 let renderedUrl="", lastStatus="";
+// Check the public session endpoint without sending the destination or a token.
+// Only an unauthenticated JSON 401 confirms that the expected API is answering.
+async function selectRoute(signal){
+ const render="https://kazuproxy.onrender.com",direct="https://linkbase-osaka.81e1ce4d.nip.io";
+ if(window.location?.origin!==render||![direct,render].includes(configuredApi))return;
+ const routes=[render,direct],results=["",""],ctrl=new AbortController();
+ const cancel=()=>ctrl.abort();
+ if(signal.aborted)return;
+ signal.addEventListener("abort",cancel,{once:true});
+ const timer=setTimeout(cancel,8500);
+ async function check(base,i){
+  const label=i?"Oracle":"Render";
+  let code="接続不可";
+  try{
+   const r=await fetch(base+"/api/session",{method:"POST",credentials:"omit",cache:"no-store",
+    redirect:"error",referrerPolicy:"origin",signal:ctrl.signal,body:"{}",
+    headers:{"Content-Type":"application/json","X-Browser-Request":"1"}});
+   code="HTTP "+r.status;
+   if(r.status===401&&typeof (await r.json())?.error==="string")return base;
+  }catch{if(ctrl.signal.aborted)code="時間切れ";}
+  results[i]=label+" "+code;
+  throw Error(results[i]);
+ }
+ try{
+  const chosen=await Promise.any(routes.map(check));
+  if(!signal.aborted)api=chosen;
+ }catch{
+  throw Error("接続できません（"+results.join(" ／ ")+"）。再読み込みで再接続します。");
+ }finally{clearTimeout(timer);cancel();signal.removeEventListener("abort",cancel);}
+}
 async function call(path,data,outerSignal){
  if(!api)throw Error("Oracle接続先が未設定です。");
  const sentToken=token, headers={"Content-Type":"application/json","X-Browser-Request":"1"};
@@ -13,7 +43,7 @@ async function call(path,data,outerSignal){
  const timer=setTimeout(abort,path==="/frame"?15000:40000);
  try{
   const r=await fetch(api+"/api"+path,{method:"POST",credentials:"omit",cache:"no-store",
-   redirect:"error",referrerPolicy:"no-referrer",headers,body:JSON.stringify(data),keepalive:path==="/logout",signal:controller.signal});
+   redirect:"error",referrerPolicy:"origin",headers,body:JSON.stringify(data),keepalive:path==="/logout",signal:controller.signal});
   let d;
   try{d=await r.json();}
   catch(err){
@@ -210,6 +240,8 @@ async function action(data){
  if(data.action!=="scroll"){pendingScroll=0;status.textContent="読み込み中…";}
  try{
   if(!token){
+   await selectRoute(ctrl.signal);
+   if(ctrl.signal.aborted)return;
    const guest=await call("/login",{url:data.url},ctrl.signal);
    if(ctrl.signal.aborted)return;
    token=guest.session;

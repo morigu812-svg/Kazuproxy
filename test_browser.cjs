@@ -1,7 +1,7 @@
 // Run with node --test test_browser.cjs. No live network or real session.
 const test=require("node:test"), assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs");
 const html=fs.readFileSync("static/index.html","utf8");
-function setup(){
+function setup(api="https://example.org"){
  const elements={},db=new Map(),noop=()=>{};
  function element(){
   return {value:"",style:{},classList:{toggle:noop,add:noop,remove:noop},dataset:{},hidden:true,
@@ -15,7 +15,7 @@ function setup(){
  const storage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
  const document={hidden:true,querySelector:$,querySelectorAll:()=>[],createElement:element,body:element(),documentElement:element(),addEventListener:noop};
  const ctx=vm.createContext({URL,AbortController,document,localStorage:storage,sessionStorage:storage,
-  setTimeout,clearTimeout,confirm:()=>true,window:{KAZUPROXY_API_URL:"https://example.org",addEventListener:noop},
+  setTimeout,clearTimeout,confirm:()=>true,window:{KAZUPROXY_API_URL:api,addEventListener:noop},
   fetch:async(path,opts)=>{
    const data=JSON.parse(opts.body);
    if(data.url?.includes("timeout.example"))return {ok:false,status:504,json:async()=>({error:"timeout"})};
@@ -68,4 +68,13 @@ test("Malformed login response fails clearly",async()=>{
  const {run}=setup();
  run('fetch=async()=>({ok:true,status:200,json:async()=>({})})');
  await assert.rejects(run('call("/login",{})'),/応答形式/);
+});
+test("Select a working endpoint before sending a URL or token",async()=>{
+ const {run}=setup("https://kazuproxy.onrender.com");
+ run('window.location={origin:"https://kazuproxy.onrender.com"};let seen=[];fetch=async (url,o)=>{seen.push(o);return url.startsWith(window.location.origin)?{status:502}:{status:401,json:async()=>({error:"expired"})}}');
+ await run("selectRoute(new AbortController().signal)");
+ assert.equal(run("api"),"https://linkbase-osaka.81e1ce4d.nip.io");
+ assert.ok(run('seen.length===2&&seen.every(o=>o.body==="{}"&&!o.headers.Authorization)'));
+ run('fetch=async()=>({status:503})');
+ await assert.rejects(run("selectRoute(new AbortController().signal)"),/Render HTTP 503.*Oracle HTTP 503/);
 });

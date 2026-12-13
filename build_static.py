@@ -17,11 +17,15 @@ def build():
         shutil.rmtree(output)
     output.mkdir()
     policy = ("default-src 'none'; script-src 'self'; style-src 'self'; "
-              "img-src 'self' data:; manifest-src 'self'; media-src https:; base-uri 'none'; form-action 'none'; connect-src "
+              "img-src 'self' data:; manifest-src 'self'; media-src https:; base-uri 'none'; form-action 'none'; connect-src 'self' "
               + ((api + " " + fallback).strip() if api else "'none'"))
     html = (root / "static" / "index.html").read_text(encoding="utf-8")
     html = html.replace("<!-- KAZUPROXY_CSP -->",
         '<meta http-equiv="Content-Security-Policy" content="' + policy + '">')
+    import hashlib
+    version = hashlib.sha256((root / "static/app.js").read_bytes() + api.encode()).hexdigest()[:12]
+    for name in ("app.js", "config.js"):
+        html = html.replace('src="/'+name+'"', 'src="/'+name+'?v='+version+'"')
     (output / "index.html").write_text(html, encoding="utf-8")
     for name in ("app.js", "style.css", "compass.svg", "apple-touch-icon.png",
                  "icon-32.png", "icon-192.png", "icon-512.png", "site.webmanifest"):
