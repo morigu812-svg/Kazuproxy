@@ -176,9 +176,49 @@ class CastPool:
         self.pw = None
         self.browser = None
         self.factory = factory
+        self.idle_since = None
+        self.launch_ms = 0
+
+    async def ensure_browser(self):
+        if self.browser is not None and not self.browser.is_connected():
+            await self.shutdown_browser()
+            self.sessions.clear()
+        self.launch_ms = 0
+        started = time.monotonic()
+        if self.browser is None:
+            from playwright.async_api import async_playwright
+            self.pw = await async_playwright().start()
+            try:
+                self.browser = await self.pw.chromium.launch(
+                    headless=True, chromium_sandbox=True, timeout=15000,
+                    executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None,
+                    args=["--disable-background-networking", "--disable-quic",
+                          "--disable-dev-shm-usage"])
+            except BaseException:
+                await asyncio.wait_for(self.pw.stop(), 3)
+                self.pw = None
+                raise
+            self.launch_ms = round((time.monotonic()-started)*1000)
+            self.idle_since = time.monotonic()
+
+    async def warm(self):
+        if not self.factory:
+            async with self.lock:
+                await self.ensure_browser()
+
+    async def expire_idle(self):
+        if self.sessions or self.browser is None:
+            return
+        async with self.lock:
+            if not self.sessions and self.idle_since is not None and time.monotonic()-self.idle_since >= 180:
+                await self.shutdown_browser()
+
 
     async def acquire(self, sid):
         async with self.lock:
+            if self.browser is not None and not self.browser.is_connected():
+                self.sessions.clear()
+                await self.shutdown_browser()
             if sid in self.sessions:
                 return self.sessions[sid]
             if len(self.sessions) >= app.MAX_SESSIONS:
@@ -186,25 +226,14 @@ class CastPool:
             if self.factory:
                 page = await self.factory()
             else:
-                if self.browser is None:
-                    from playwright.async_api import async_playwright
-                    self.pw = await async_playwright().start()
-                    try:
-                        self.browser = await self.pw.chromium.launch(
-                            headless=True, chromium_sandbox=True, timeout=15000,
-                            executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None,
-                            args=["--disable-background-networking", "--disable-quic",
-                                  "--disable-dev-shm-usage"])
-                    except BaseException:
-                        await asyncio.wait_for(self.pw.stop(), 3)
-                        self.pw = None
-                        raise
+                await self.ensure_browser()
                 try:
                     page = await CastPage.create(self.browser)
                 except BaseException:
                     if not self.sessions:
                         await self.shutdown_browser()
                     raise
+            self.idle_since = None
             self.sessions[sid] = page
             return page
 
@@ -214,9 +243,12 @@ class CastPool:
             if page:
                 try:
                     await page.close()
-                finally:
+                except BaseException:
                     if not self.sessions:
                         await self.shutdown_browser()
+                    raise
+                if not self.sessions:
+                    self.idle_since = time.monotonic()
 
     async def shutdown_browser(self):
         browser, pw = self.browser, self.pw
@@ -231,3 +263,5 @@ class CastPool:
     async def close(self):
         for sid in list(self.sessions):
             await self.release(sid)
+        async with self.lock:
+            await self.shutdown_browser()

@@ -155,12 +155,21 @@ async def api(request):
         if sid not in pool.sessions and action != "navigate":
             return reply({"error": "閲覧セッションが休止しました。URLを開き直してください。"}, 400)
         request["stage"] = "ブラウザの起動"
+        started = time.monotonic()
+        fresh = sid not in pool.sessions
         page = await pool.acquire(sid)
+        acquired = time.monotonic()
+        launch = pool.launch_ms if fresh else 0
         if not app.lookup_session(sid, time.monotonic(), touch=False):
             await pool.release(sid)
             return reply({"error": "セッションが終了しました。"}, 401)
         request["stage"] = "ページの読み込み" if action == "navigate" else "画面操作"
-        return reply(await page.perform(data))
+        result = await page.perform(data)
+        if action == "navigate":
+            result["timing_ms"] = {"acquire":round((acquired-started)*1000),
+                                   "launch_in_acquire":launch,
+                                   "navigate_and_cast":round((time.monotonic()-acquired)*1000)}
+        return reply(result)
     finally:
         pending.discard(sid)
 
@@ -169,15 +178,23 @@ async def maintain(server):
         while True:
             try:
                 await cleanup_once(server)
+                await server["pool"].expire_idle()
             except Exception:
                 pass
             await asyncio.sleep(1)
+    async def warm():
+        try:
+            await asyncio.wait_for(server["pool"].warm(), 22)
+        except Exception:
+            logging.warning("Chromium warmup failed; will retry on first use")
+    warming = asyncio.create_task(warm())
     task = asyncio.create_task(run())
     try:
         yield
     finally:
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        warming.cancel()
+        await asyncio.gather(task, warming, return_exceptions=True)
         await server["pool"].close()
 
 def create_app(origin, password, pool=None):

@@ -46,6 +46,7 @@ def check():
     headers['Authorization']='Bearer '+guest['session']
     try:
         result=call('action',{'action':'navigate','url':url})
+        print("Timing ms:",result.get("timing_ms","not installed"))
         frame=call('frame',{'stream':result['stream'],'after':0})
         if not frame.get('image'):
             raise RuntimeError('No JPEG')

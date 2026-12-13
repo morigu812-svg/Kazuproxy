@@ -130,6 +130,25 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConcurrentFrameTests(unittest.IsolatedAsyncioTestCase):
+    async def test_idle_browser_reuse_and_expiry(self):
+        pool = CastPool()
+        browser = Mock()
+        browser.close = AsyncMock()
+        pool.browser = browser
+        one, two = AsyncMock(), AsyncMock()
+        with patch.object(CastPage, "create", AsyncMock(side_effect=[one,two])):
+            self.assertIs(await pool.acquire("a"),one)
+            await pool.release("a")
+            one.close.assert_awaited_once()
+            await pool.expire_idle()
+            browser.close.assert_not_awaited()
+            self.assertIs(await pool.acquire("b"),two)
+            await pool.release("b")
+            pool.idle_since -= 181
+            await pool.expire_idle()
+            browser.close.assert_awaited_once()
+            self.assertIsNone(pool.browser)
+
     async def test_five_streams(self):
         async def factory():
             page = Mock(url="about:blank")
