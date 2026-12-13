@@ -1,0 +1,30 @@
+"""Generate only public static assets. The API URL is public, not a credential."""
+import json
+import os
+import shutil
+from pathlib import Path
+from static_api import https_origin
+
+def build():
+    root = Path(__file__).resolve().parent
+    output = root / "public"
+    api = os.environ.get("KAZUPROXY_API_URL", "").strip().rstrip("/")
+    if api:
+        api = https_origin(api)
+    if output.exists():
+        shutil.rmtree(output)
+    output.mkdir()
+    policy = ("default-src 'none'; script-src 'self'; style-src 'self'; "
+              "img-src data:; base-uri 'none'; form-action 'none'; connect-src "
+              + (api if api else "'none'"))
+    html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    html = html.replace("<!-- KAZUPROXY_CSP -->",
+        '<meta http-equiv="Content-Security-Policy" content="' + policy + '">')
+    (output / "index.html").write_text(html, encoding="utf-8")
+    for name in ("app.js", "style.css"):
+        shutil.copyfile(root / "static" / name, output / name)
+    (output / "config.js").write_text("window.KAZUPROXY_API_URL = " + json.dumps(api) + ";\n", encoding="utf-8")
+    print("Static build complete." if api else "Static build complete (Oracle URL not configured).")
+
+if __name__ == "__main__":
+    build()

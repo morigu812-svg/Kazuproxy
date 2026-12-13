@@ -1,0 +1,23 @@
+services:
+  - type: web
+    runtime: static
+    name: kazuproxy
+    branch: main
+    buildCommand: python3 build_static.py
+    staticPublishPath: ./public
+    envVars:
+      - key: KAZUPROXY_API_URL
+        sync: false
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /config.js
+        name: Cache-Control
+        value: no-cache

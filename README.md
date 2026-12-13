@@ -1,16 +1,37 @@
 # Kazuproxy
 
-RenderとOracleを分離した、許可された利用者専用・許可済みWebサイトの閲覧用クラウドブラウザの試作版です。iframe不使用。PC-LINKおよびLINK BASE本体とは独立したプロジェクトです。
+RenderのStatic SiteとOracleを分離した、許可済みHTTPSサイトを閲覧するクラウドブラウザの試作版。iframeなし。PC-LINKとLINK BASE本体とは独立しています。
 
-## 構成
-Renderは認証と画面表示、Oracleはサンドボックス付きChromiumで承認済みHTTPSサイトの読み取り専用描画を担当します。初期許可先はexample.orgです。WebページのJavaScript、フォーム送信、ダウンロードは無効。URLは画面内の専用アドレス欄に表示され、Safari等の本物のURLはRenderのままです。
+## Render（推奨：Static Site）
 
-## 同時利用
-最大5つの独立したセッション。MAX_SESSIONS（1〜5、既定5）を両サーバーに同じ値で設定できます。RenderはログインCookieをセッションごとに管理し、Oracleは1つのChromiumプロセスの独立したBrowserContextでページ、Cookie、閲覧履歴を分離します。Oracleの操作は省メモリ・省CPUのため直列処理です。5分間無操作でセッションを解放し、6人目以降は空き待ちとなります。認証は現段階では共有パスワード方式です。信頼された利用者だけに限定し、Chromiumのコンテキスト分離はOSレベルの分離の代替ではありません。1GB程度のVMで5人同時の性能を保証するものではありません。
+- GitHub: morigu812-svg/Kazuproxy
+- Branch: main
+- Root Directory: 空欄
+- Build Command: `python3 build_static.py`
+- Publish Directory: `public`
+- Environment: `KAZUPROXY_API_URL` に Oracle の公開 HTTPS オリジン（パスなし）を設定。
+- Blueprint: render.yaml も利用できます。
+- API URL未設定でもビルドでき、画面は表示されますがログインは無効になります。設定後は再デプロイしてください。
 
-## デプロイ前の要件
-RenderではPython Web Service、起動コマンド `python app.py`、ヘルスチェック `/health` を使用。BROWSER_MODE=render、BROWSER_PASSWORD（16文字以上）、ORACLE_BROWSER_TOKEN（ランダムな32文字以上）、ORACLE_BROWSER_URL（信頼済みHTTPS接続先）を設定。秘密情報はコミットしないこと。
+Renderには公開HTML/CSS/JSと公開API URLのみ配置します。パスワード、内部トークン、鍵、Pythonソースは公開ディレクトリに入れません。利用者端末からOracleへのHTTPS通信が必要です。Renderは閲覧内容を中継しません。
 
-Oracleでは専用の非特権ユーザーとChromiumのサンドボックスを利用し、保守されているPlaywrightをPython仮想環境に導入。BROWSER_MODE=oracle、ORACLE_BROWSER_TOKEN、APPROVED_HOSTS（管理者から明示的に許可された正確なホスト名）、PORT=18083を設定。Oracle側はローカルホストで待ち受ける。公開前に認証付きTLS入口と、プライベート・ループバック・リンクローカル・メタデータ宛のアクセスを防ぐ独立したネットワーク制御を用意し、リダイレクトも含めて検証する。アプリ内のURL制御だけで公開しないこと。
+## Oracle
 
-現時点は未デプロイの試作版。旧KazuPCやOracle版LINK BASE APIの停止、既存サービスへの影響確認、実機検証は別途必要です。
+専用の非特権Linuxユーザー・Python仮想環境・保守済みPlaywrightとChromium（サンドボックス有効）を使用してください。ネットワーク側の隔離とアクセス制御を構成・検証してから公開してください。
+
+- 起動: `python static_api.py`
+- `KAZUPROXY_STATIC_ORIGIN`: 実際のRenderサイトのHTTPSオリジン（末尾スラッシュなし、完全一致）
+- `BROWSER_PASSWORD`: 16文字以上の強い共有パスワード（Oracleのみに保管）
+- `APPROVED_HOSTS`: 管理者から明示的に許可された正確なホスト名のリスト（初期値 example.org）
+- `MAX_SESSIONS`: 1〜5、初期値5
+- `PORT`: 初期値18083（ループバックのみ待受）
+
+TLS入口では /api/login、/api/session、/api/action、/api/logout のPOST/OPTIONSだけを公開し、レート制限、ボディサイズ制限、タイムアウト、ログの秘密情報除外を設定。プライベート・ループバック・リンクローカル・メタデータ宛などへのChromiumの通信を独立したネットワーク制御で拒否し、リダイレクト・DNS再束縛も含めて検証してください。アプリ内のURL制御だけで公開しないでください。アクセスの許可されたサイトとネットワークでのみ使用してください。
+
+認証・CORS・セッションはOracleで管理。許可されたRenderオリジンだけにCORS応答を返し、短寿命のランダムなセッショントークンで各操作を認証します。フロントではタブ単位のsessionStorage（利用不可ならメモリのみ）を使用し、第三者Cookieは不要です。ログアウト・5分間無操作・1時間経過でセッションを失効させます。
+
+最大5つの独立したChromium BrowserContextでCookie、画面、閲覧履歴を分離します。省CPUのため操作は直列処理。WebページのJavaScript、フォーム送信、ダウンロードは無効。Safari等のアドレスバーはRenderのままで、ページ内のアドレス欄に実際の閲覧先を表示します。1GB VMで5人同時の性能を保証するものではありません。
+
+旧Web Service用のapp.pyとルートの画面ファイルは互換用に残しています。Static構成ではそれらのWeb Serviceを起動する必要はありません。
+
+現時点は未デプロイの試作版。Oracleの旧サービス停止、TLS・ネットワーク隔離、5人同時の動作確認が別途必要です。
