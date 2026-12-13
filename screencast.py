@@ -48,7 +48,7 @@ class CastPage:
             page.set_default_navigation_timeout(12000)
             return cls(context, page)
         except BaseException:
-            await context.close()
+            await asyncio.wait_for(context.close(), 3)
             raise
 
     async def on_frame(self, event):
@@ -80,7 +80,7 @@ class CastPage:
                 "maxHeight": app.H, "everyNthFrame": 1
             }), timeout=8)
         except BaseException:
-            await self.cdp.detach()
+            await asyncio.wait_for(self.cdp.detach(), 2)
             self.cdp = None
             raise
         self.started = True
@@ -167,7 +167,7 @@ class CastPage:
                     await asyncio.wait_for(self.cdp.send("Page.stopScreencast"), timeout=3)
                 except Exception:
                     pass
-            await self.context.close()
+            await asyncio.wait_for(self.context.close(), 3)
 
 class CastPool:
     def __init__(self, factory=None):
@@ -191,12 +191,12 @@ class CastPool:
                     self.pw = await async_playwright().start()
                     try:
                         self.browser = await self.pw.chromium.launch(
-                            headless=True, chromium_sandbox=True,
+                            headless=True, chromium_sandbox=True, timeout=15000,
                             executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None,
                             args=["--disable-background-networking", "--disable-quic",
                                   "--disable-dev-shm-usage"])
                     except BaseException:
-                        await self.pw.stop()
+                        await asyncio.wait_for(self.pw.stop(), 3)
                         self.pw = None
                         raise
                 try:
@@ -223,10 +223,10 @@ class CastPool:
         self.browser = self.pw = None
         try:
             if browser:
-                await browser.close()
+                await asyncio.wait_for(browser.close(), 3)
         finally:
             if pw:
-                await pw.stop()
+                await asyncio.wait_for(pw.stop(), 3)
 
     async def close(self):
         for sid in list(self.sessions):

@@ -1,5 +1,8 @@
 """Authenticated HTTPS API behind a trusted TLS ingress; CDP is never exposed."""
 import asyncio
+import logging
+from playwright.async_api import TimeoutError as BrowserTimeout
+REQUEST_LIMIT = 29
 import os
 import re
 import time
@@ -42,7 +45,12 @@ async def security(request, handler):
         elif request.method != "POST" or request.headers.get("X-Browser-Request") != "1":
             response = reply({"error": "許可されていない通信です。"}, 403)
         else:
-            response = await handler(request)
+            async with asyncio.timeout(REQUEST_LIMIT):
+                response = await handler(request)
+    except (TimeoutError, BrowserTimeout):
+        stage = request.get("stage", "API通信")
+        logging.warning("Timeout: %s", stage)
+        response = reply({"error": stage + "に時間がかかっています。もう一度お試しください。"}, 504)
     except web.HTTPRequestEntityTooLarge:
         response = reply({"error": "リクエストが大きすぎます。"}, 413)
     except ValueError as exc:
@@ -134,13 +142,17 @@ async def api(request):
         return reply({"error": "前の操作を処理中です。"}, 429)
     pending.add(sid)
     try:
-        await cleanup_once(request.app)
+        request["stage"] = "セッション整理"
+        with app.SESSION_LOCK:
+            app.prune_sessions(time.monotonic())
         if sid not in pool.sessions and action != "navigate":
             return reply({"error": "閲覧セッションが休止しました。URLを開き直してください。"}, 400)
+        request["stage"] = "ブラウザの起動"
         page = await pool.acquire(sid)
         if not app.lookup_session(sid, time.monotonic(), touch=False):
             await pool.release(sid)
             return reply({"error": "セッションが終了しました。"}, 401)
+        request["stage"] = "ページの読み込み" if action == "navigate" else "画面操作"
         return reply(await page.perform(data))
     finally:
         pending.discard(sid)

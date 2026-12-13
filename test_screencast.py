@@ -91,6 +91,20 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request("frame", token=one))[0], 401)
         self.assertEqual((await self.request("frame", token=two))[0], 200)
 
+    async def test_timeout_releases_waiter(self):
+        token = await self.login()
+        data = {"action":"navigate","url":"https://example.org"}
+        page = await self.pool.acquire(token)
+        async def stalled(*args):
+            await asyncio.sleep(5)
+        page.perform.side_effect = stalled
+        with patch("screencast_api.REQUEST_LIMIT", 0.1):
+            status, result = await self.request("action", data, token)
+        self.assertEqual(status, 504)
+        self.assertIn("ページの読み込み",result["error"])
+        page.perform.side_effect = None
+        self.assertEqual((await self.request("action", data, token))[0],200)
+
     async def test_approved_only(self):
         token = await self.login()
         self.assertEqual((await self.request("action", {"action": "navigate", "url": "https://bad.test"}, token))[0], 400)
