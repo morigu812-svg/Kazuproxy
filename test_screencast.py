@@ -105,6 +105,18 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         page.perform.side_effect = None
         self.assertEqual((await self.request("action", data, token))[0],200)
 
+    async def test_guest(self):
+        url = {"url":"https://example.org/"}
+        self.assertEqual((await self.request("login",url))[0],401)
+        with patch.dict(self.client.server.app, {"password":None}):
+            self.assertEqual((await self.request("login",{"url":"https://bad.test"}))[0],400)
+            self.assertFalse(app.SESSION)
+            status, guest = await self.request("login",url)
+            self.assertEqual(status,200)
+            self.assertEqual((await self.request("session",token=guest["session"]))[0],200)
+            self.assertEqual((await self.request("frame"))[0],401)
+            self.assertEqual((await self.request("logout",token=guest["session"]))[0],200)
+
     async def test_approved_only(self):
         token = await self.login()
         self.assertEqual((await self.request("action", {"action": "navigate", "url": "https://bad.test"}, token))[0], 400)

@@ -89,6 +89,13 @@ async def api(request):
     data = await body(request)
     now = time.monotonic()
     if path == "/api/login":
+        if request.app["password"] is None:
+            if not app.approved_url(data.get("url")):
+                return reply({"error": "許可されたHTTPSサイトのURLを入力してください。"}, 400)
+            sid = app.new_session(bearer(request), now)
+            if sid is None:
+                return reply({"error": "同時利用の上限に達しています。"}, 429)
+            return reply({"session": sid, "idle_seconds": app.IDLE_SECONDS})
         recent = [t for t in app.AUTH_FAILURES.get("login", []) if now - t < 60]
         app.AUTH_FAILURES["login"] = recent
         if len(recent) >= 8:
@@ -104,7 +111,7 @@ async def api(request):
     # Receiving frames must not keep an unattended browser alive.
     sid = app.lookup_session(bearer(request), now, touch=path != "/api/frame")
     if not sid:
-        return reply({"error": "セッションが終了しました。ログインしてください。"}, 401)
+        return reply({"error": "セッションが終了しました。URLを開き直してください。"}, 401)
     if path == "/api/session":
         return reply({"ok": True, "active": sid in pool.sessions})
     if path == "/api/logout":
@@ -189,7 +196,9 @@ def create_app(origin, password, pool=None):
 def main():
     origin = os.environ.get("KAZUPROXY_STATIC_ORIGIN", "")
     password = os.environ.get("BROWSER_PASSWORD", "")
-    if len(password) < 16 or not app.HOSTS:
+    if os.getenv("KAZUPROXY_GUEST") == "1":
+        password = None
+    if (password is not None and len(password) < 16) or not app.HOSTS:
         raise SystemExit("Set BROWSER_PASSWORD (16+ characters) and APPROVED_HOSTS")
     web.run_app(create_app(origin, password), host="127.0.0.1",
                 port=int(os.environ.get("PORT", "18083")), access_log=None)
