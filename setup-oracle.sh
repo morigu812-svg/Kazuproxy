@@ -24,7 +24,7 @@ python -m pip install -q -r requirements-oracle.txt
 if [[ -z "${CHROMIUM_EXECUTABLE:-}" ]]; then
   python -m playwright install chromium --only-shell
 else
-  [[ -x "$CHROMIUM_EXECUTABLE" ]] || exit 1
+  [[ -x "$CHROMIUM_EXECUTABLE" ]] || { echo "Chromium is not executable: $CHROMIUM_EXECUTABLE"; exit 1; }
 fi
 export MAX_SESSIONS=5
 python check_cast.py

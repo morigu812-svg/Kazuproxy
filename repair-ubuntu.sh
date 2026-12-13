@@ -8,6 +8,18 @@ source /etc/os-release
   echo "AppArmor user namespace restriction not detected"; exit 1; }
 root="$HOME/.local/share/kazuproxy-cdp"
 source "$root/venv/bin/activate"
+profile=/etc/apparmor.d/kazuproxy-cdp
+if [[ ${1:-} == --resume ]]; then
+  sudo grep -qx '# Managed by Kazuproxy' "$profile"
+  exe=$(sudo awk '$1=="profile" && $2=="kazuproxy-cdp" {print $3}' "$profile")
+  if [[ ! "$exe" =~ ^/opt/kazuproxy-cdp\.[a-zA-Z0-9]{8}/chrome-headless-shell$ ||
+        ! -f "$exe" || $(realpath "$exe") != "$exe" ||
+        $(stat -c %u:%a "$(dirname "$exe")") != 0:755 ||
+        $(stat -c %u "$exe") != 0 ]]; then
+    echo "Unexpected Chromium installation. Check $profile"; exit 1
+  fi
+  export CHROMIUM_EXECUTABLE="$exe"
+else
 # Obtain a fresh copy in a private directory. Never grant userns on a writable path.
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -20,7 +32,6 @@ if (( ${#matches[@]} != 1 )); then
 fi
 shell_dir=$(dirname "${matches[0]}")
 echo "Chromium found: $shell_dir"
-profile=/etc/apparmor.d/kazuproxy-cdp
 if [[ -e "$profile" ]] && ! sudo grep -qx '# Managed by Kazuproxy' "$profile"; then
   echo "Existing profile: $profile"; exit 1
 fi
@@ -36,6 +47,9 @@ profile kazuproxy-cdp $CHROMIUM_EXECUTABLE flags=(unconfined) {
   userns,
 }
 PROFILE
+fi
+sudo chmod 0755 -- "$CHROMIUM_EXECUTABLE"
+test -x "$CHROMIUM_EXECUTABLE"
 sudo apparmor_parser -r "$profile"
 echo "AppArmor profile loaded"
 bash setup-oracle.sh
