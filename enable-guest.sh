@@ -14,7 +14,7 @@ rollback(){
  echo 'Restored previous settings'
 }
 trap rollback ERR
-sudo install -m 644 screencast.py screencast_api.py "$dir/"
+sudo install -m 644 public_reader.py screencast.py screencast_api.py "$dir/"
 sudo sed -i '/^KAZUPROXY_GUEST=/d' "$envfile"
 echo KAZUPROXY_GUEST=1 | sudo tee -a "$envfile" >/dev/null
 sudo systemctl restart "$unit"

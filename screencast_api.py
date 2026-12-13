@@ -8,6 +8,7 @@ import re
 import time
 from aiohttp import web
 import app
+import public_reader as reader
 from screencast import CastPool
 from static_api import https_origin
 
@@ -93,7 +94,7 @@ async def api(request):
     now = time.monotonic()
     if path == "/api/login":
         if request.app["password"] is None:
-            if not app.approved_url(data.get("url")):
+            if not reader.allowed(data.get("url")):
                 return reply({"error": "許可されたHTTPSサイトのURLを入力してください。"}, 400)
             sid = app.new_session(bearer(request), now)
             if sid is None:
@@ -145,8 +146,8 @@ async def api(request):
     action = data.get("action")
     if not isinstance(action, str) or action not in ACTIONS:
         raise ValueError("未対応の操作です。")
-    if action == "navigate" and not app.approved_url(data.get("url")):
-        raise ValueError("許可リストに含まれるHTTPSサイトのみ閲覧できます。")
+    if action == "navigate" and not reader.allowed(data.get("url")):
+        raise ValueError("公開HTTPSサイトのURLを入力してください。")
     pending = request.app["action_waiters"]
     if sid in pending:
         return reply({"error": "前の操作を処理中です。"}, 429)

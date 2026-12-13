@@ -16,7 +16,7 @@ with socket.socket() as s:
 PY
 dest="$HOME/.local/share/kazuproxy-cdp"
 mkdir -p "$dest" "$HOME/.config/systemd/user"
-cp app.py static_api.py screencast.py screencast_api.py check_cast.py requirements-oracle.txt "$dest/"
+cp app.py static_api.py public_reader.py screencast.py screencast_api.py check_cast.py requirements-oracle.txt "$dest/"
 cd "$dest"
 python3 -m venv venv
 source venv/bin/activate

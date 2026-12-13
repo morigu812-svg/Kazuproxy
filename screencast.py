@@ -4,12 +4,14 @@ import os
 import secrets
 import time
 import app
+import public_reader as reader
 
 FRAME_WAIT = 4
 FRAME_LIMIT = 1_800_000
 
 class CastPage:
     def __init__(self, context, page):
+        self.reader = None
         self.context = context
         self.page = page
         self.cdp = None
@@ -25,16 +27,17 @@ class CastPage:
     async def create(cls, browser):
         context = await browser.new_context(
             viewport={"width": app.W, "height": app.H}, device_scale_factor=1,
-            service_workers="block", accept_downloads=False, java_script_enabled=False)
+            offline=reader.PUBLIC, service_workers="block", accept_downloads=False, java_script_enabled=False)
         try:
             async def restrict(route):
-                if app.approved_url(route.request.url) and route.request.method in ("GET", "HEAD"):
+                if reader.allowed(route.request.url) and route.request.method in ("GET", "HEAD"):
                     await route.continue_()
                 else:
                     await route.abort()
             async def deny_socket(ws):
                 await ws.close()
-            await context.route("**/*", restrict)
+            if not reader.PUBLIC:
+                await context.route("**/*", restrict)
             await context.route_web_socket("**/*", deny_socket)
             page = await context.new_page()
             async def deny_popup(p):
@@ -46,7 +49,11 @@ class CastPage:
             page.on("download", deny_download)
             page.set_default_timeout(5000)
             page.set_default_navigation_timeout(12000)
-            return cls(context, page)
+            cast = cls(context, page)
+            if reader.PUBLIC:
+                cast.reader = reader.Reader()
+                await context.route("**/*", cast.reader.resource)
+            return cast
         except BaseException:
             await asyncio.wait_for(context.close(), 3)
             raise
@@ -56,7 +63,7 @@ class CastPage:
         try:
             image = event.get("data")
             url = self.page.url
-            if (not self.closed and (url == "about:blank" or app.approved_url(url))
+            if (not self.closed and (url == "about:blank" or reader.allowed(url))
                     and isinstance(image, str) and 0 < len(image) <= FRAME_LIMIT):
                 self.seq += 1
                 self.latest = {"stream": self.stream, "seq": self.seq, "image": image, "url": url}
@@ -103,6 +110,12 @@ class CastPage:
             return {"inactive": True}
         return {"unchanged": True, "stream": self.stream, "seq": self.seq}
 
+    async def navigate(self,url):
+        if self.reader:
+            await self.reader.navigate(self.page,url)
+        else:
+            await self.page.goto(url,wait_until="domcontentloaded")
+
     async def perform(self, data):
         if self.closed:
             raise ValueError("閲覧セッションが終了しました。")
@@ -116,9 +129,9 @@ class CastPage:
             warning = ""
             if action == "navigate":
                 url = data.get("url")
-                if not app.approved_url(url):
-                    raise ValueError("許可リストに含まれるHTTPSサイトのみ閲覧できます。")
-                await p.goto(url, wait_until="domcontentloaded")
+                if not reader.allowed(url):
+                    raise ValueError("閲覧可能なHTTPSサイトのURLを入力してください。")
+                await self.navigate(url)
             elif action == "click":
                 x, y = data.get("x"), data.get("y")
                 if (type(x) not in (int, float) or type(y) not in (int, float)
@@ -129,10 +142,12 @@ class CastPage:
                     const a=e && e.closest('a[href]');
                     return a && a.href;
                 }""", [x, y])
-                if hit and app.approved_url(hit):
-                    await p.goto(hit, wait_until="domcontentloaded")
+                if hit and reader.allowed(hit):
+                    await self.navigate(hit)
                 elif hit:
                     warning = "リンク先は閲覧許可の対象外です。"
+            elif self.reader and action in ("back","forward","reload"):
+                await self.reader.move(p,action)
             elif action == "back":
                 await p.go_back(wait_until="domcontentloaded")
             elif action == "forward":
@@ -147,7 +162,7 @@ class CastPage:
                 await p.mouse.wheel(0, delta)
             else:
                 raise ValueError("未対応の操作です。")
-            if p.url != "about:blank" and not app.approved_url(p.url):
+            if p.url != "about:blank" and not reader.allowed(p.url):
                 self.latest = None
                 await p.goto("about:blank")
                 raise ValueError("許可外への移動を中止しました。")
@@ -167,6 +182,8 @@ class CastPage:
                     await asyncio.wait_for(self.cdp.send("Page.stopScreencast"), timeout=3)
                 except Exception:
                     pass
+            if self.reader:
+                await self.reader.client.close()
             await asyncio.wait_for(self.context.close(), 3)
 
 class CastPool:
@@ -178,10 +195,17 @@ class CastPool:
         self.factory = factory
         self.launch_ms = 0
 
+    async def discard_sessions(self):
+        stale=list(self.sessions.values())
+        self.sessions.clear()
+        for page in stale:
+            if isinstance(page, CastPage) and page.reader:
+                await page.reader.client.close()
+
     async def ensure_browser(self):
         if self.browser is not None and not self.browser.is_connected():
             await self.shutdown_browser()
-            self.sessions.clear()
+            await self.discard_sessions()
         self.launch_ms = 0
         started = time.monotonic()
         if self.browser is None:
@@ -211,7 +235,7 @@ class CastPool:
     async def acquire(self, sid):
         async with self.lock:
             if self.browser is not None and not self.browser.is_connected():
-                self.sessions.clear()
+                await self.discard_sessions()
                 await self.shutdown_browser()
             if sid in self.sessions:
                 return self.sessions[sid]

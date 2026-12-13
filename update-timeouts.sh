@@ -13,7 +13,7 @@ ready(){
  done
  return 1
 }
-if ! sudo install -m 644 screencast.py screencast_api.py "$dir/" || ! sudo systemctl restart "$unit" || ! ready; then
+if ! sudo install -m 644 public_reader.py screencast.py screencast_api.py "$dir/" || ! sudo systemctl restart "$unit" || ! ready; then
  sudo cp -p "$backup"/{screencast,screencast_api}.py "$dir/"
  sudo systemctl restart "$unit"
  echo "Restored previous version"

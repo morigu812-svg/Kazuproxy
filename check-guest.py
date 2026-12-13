@@ -41,7 +41,8 @@ def call(action, body):
 def check():
     config['verify'](False)
     config['verify'](True)
-    url='https://example.org/'
+    import sys
+    url='https://example.com/' if '--public' in sys.argv else 'https://example.org/'
     guest=call('login',{'url':url})
     headers['Authorization']='Bearer '+guest['session']
     try:

@@ -13,7 +13,7 @@ rollback(){
   echo "Restored previous API"
 }
 trap rollback ERR
-sudo install -m 644 screencast.py screencast_api.py "$dir/"
+sudo install -m 644 public_reader.py screencast.py screencast_api.py "$dir/"
 sudo systemctl restart "$unit"
 curl -fs --retry-connrefused --retry 30 --retry-delay 1 --max-time 3 http://127.0.0.1:18083/health
 echo
