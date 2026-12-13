@@ -46,6 +46,7 @@ if __name__ == "__main__":
     original = path.read_text()
     updated = extend(original)
     if updated != original:
+        print("Applying sites...",flush=True)
         write(path,updated)
         try:
             restart()
@@ -54,4 +55,6 @@ if __name__ == "__main__":
             print("Restored previous settings")
             restart()
             raise
+    else:
+        restart()
     print("SITES OK", ", ".join(SITES))
