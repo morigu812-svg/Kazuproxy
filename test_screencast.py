@@ -102,5 +102,32 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         await self.request("frame", token=token)
         self.assertEqual(app.SESSION[token], original)
 
+
+class ConcurrentFrameTests(unittest.IsolatedAsyncioTestCase):
+    async def test_five_streams(self):
+        async def factory():
+            page = Mock(url="about:blank")
+            cast = CastPage(AsyncMock(), page)
+            cast.cdp = AsyncMock()
+            return cast
+
+        with patch.object(app, "MAX_SESSIONS", 5):
+            pool = CastPool(factory)
+            self.addAsyncCleanup(pool.close)
+            pages = await asyncio.gather(*(pool.acquire(i) for i in range(5)))
+            with self.assertRaises(ValueError):
+                await pool.acquire(5)
+            waiting = [asyncio.create_task(p.frame("", 0, wait=2)) for p in pages]
+            await asyncio.sleep(0)
+            await asyncio.gather(*(p.on_frame({"sessionId": 1, "data": str(i)})
+                                   for i, p in reversed(list(enumerate(pages)))))
+            frames = await asyncio.gather(*waiting)
+            self.assertEqual([f["image"] for f in frames], list("01234"))
+            self.assertEqual(len({f["stream"] for f in frames}), 5)
+            await pool.release(2)
+            replacement = await pool.acquire(5)
+            self.assertIsNone(replacement.latest)
+            self.assertTrue(pages[2].closed)
+
 if __name__ == "__main__":
     unittest.main()

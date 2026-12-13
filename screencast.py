@@ -1,5 +1,6 @@
 """CDP rendering of approved, read-only websites. No public CDP endpoint."""
 import asyncio
+import os
 import secrets
 import time
 import app
@@ -191,6 +192,7 @@ class CastPool:
                     try:
                         self.browser = await self.pw.chromium.launch(
                             headless=True, chromium_sandbox=True,
+                            executable_path=os.getenv("CHROMIUM_EXECUTABLE") or None,
                             args=["--disable-background-networking", "--disable-quic",
                                   "--disable-dev-shm-usage"])
                     except BaseException:

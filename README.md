@@ -36,3 +36,13 @@ TLS入口では /api/login、/api/session、/api/action、/api/frame、/api/logo
 旧Web Service用のapp.pyと旧静的API static_api.py は互換・共通処理用に残しています。CDP版では screencast_api.py を起動してください。Renderの公開設定は変更不要です。
 
 現時点は未デプロイの試作版。Oracleの旧サービス停止、TLS・ネットワーク隔離、5人同時の動作確認が別途必要です。
+
+## Oracleでの公開前チェック
+
+Python 3.11以上で依存ライブラリを入れ、サービスと同じ非特権ユーザーで実行します。Playwright付属のChromiumを使う場合は先に `python -m playwright install chromium --only-shell` を実行してください。OSのChromiumを使う場合は `CHROMIUM_EXECUTABLE` に実行ファイルの絶対パスを設定し、起動時にも同じ設定を使います。
+
+```sh
+MAX_SESSIONS=5 python check_cast.py
+```
+
+ローカル生成の5ページでタイトル、JPEGの受信、スクロール後の画像更新、6人目の拒否を確認します。成功すると PASS が表示されます。Renderからの通信や実サイトでの負荷は別途確認が必要です。
