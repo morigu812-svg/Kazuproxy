@@ -15,7 +15,7 @@ def build():
         shutil.rmtree(output)
     output.mkdir()
     policy = ("default-src 'none'; script-src 'self'; style-src 'self'; "
-              "img-src data:; base-uri 'none'; form-action 'none'; connect-src "
+              "img-src data:; media-src https:; base-uri 'none'; form-action 'none'; connect-src "
               + (api if api else "'none'"))
     html = (root / "static" / "index.html").read_text(encoding="utf-8")
     html = html.replace("<!-- KAZUPROXY_CSP -->",
