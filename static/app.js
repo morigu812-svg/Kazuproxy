@@ -28,7 +28,15 @@ async function selectRoute(signal){
   throw Error(results[i]);
  }
  try{
-  const chosen=await Promise.any(routes.map(check));
+  let chosen;
+  try{chosen=await Promise.any(routes.map(check));}
+  catch(first){
+   if(ctrl.signal.aborted||!/^Render (HTTP 50[234]|接続不可)$/.test(results[0]))throw first;
+   status.textContent="Renderに再接続中…";
+   await new Promise(resolve=>setTimeout(resolve,650));
+   if(ctrl.signal.aborted)throw first;
+   chosen=await check(render,0);
+  }
   if(!signal.aborted)api=chosen;
  }catch{
   throw Error("接続できません（"+results.join(" ／ ")+"）。再読み込みで再接続します。");
@@ -242,10 +250,12 @@ async function action(data){
   if(!token){
    await selectRoute(ctrl.signal);
    if(ctrl.signal.aborted)return;
+   status.textContent="接続中…";
    const guest=await call("/login",{url:data.url},ctrl.signal);
    if(ctrl.signal.aborted)return;
    token=guest.session;
   }
+  if(nav)status.textContent="ページを開いています…";
   const d=await call("/action",data,ctrl.signal);
   if(ctrl.signal.aborted)return;
   if(data.action==="text"&&$("#words").value===data.text)$("#words").value="";

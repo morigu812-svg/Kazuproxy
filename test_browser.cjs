@@ -78,3 +78,9 @@ test("Select a working endpoint before sending a URL or token",async()=>{
  run('fetch=async()=>({status:503})');
  await assert.rejects(run("selectRoute(new AbortController().signal)"),/Render HTTP 503.*Oracle HTTP 503/);
 });
+test("Repeat only the empty Render probe on temporary failure",async()=>{
+ const {run}=setup("https://kazuproxy.onrender.com");
+ run('window.location={origin:api};let probes=[];fetch=async(u,o)=>{probes.push([u,o]);return probes.length===3?{status:401,json:async()=>({error:"expired"})}:{status:502}}');
+ await run('selectRoute(new AbortController().signal)');
+ assert.ok(run('probes.length===3&&probes[2][0]===window.location.origin+"/api/session"&&probes.every(([,o])=>o.body==="{}"&&!o.headers.Authorization)'));
+});
