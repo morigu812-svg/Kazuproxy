@@ -2,7 +2,7 @@
 import subprocess,time
 
 def counters():
-    lines=subprocess.check_output(['sudo','iptables','-w','5','-nvxL','INPUT'],text=True)
+    lines=subprocess.check_output(['sudo','-n','iptables','-w','5','-nvxL','INPUT'],text=True)
     hits,reject=0,0
     for line in lines.splitlines():
         parts=line.split()
@@ -19,7 +19,6 @@ def probe():
     return p.stdout if not p.returncode else 'curl-error'
 
 def main():
-    subprocess.run(['sudo','-v'],check=True)
     print('Expected 401 without login. No settings changed.')
     print('test      HTTP   new443   INPUT-reject')
     for n in range(8):
@@ -30,4 +29,6 @@ def main():
         after=counters()
         print('%-9s %-6s %5d %9d'%('Render' if n%2 else 'idle',code,after[0]-before[0],after[1]-before[1]),flush=True)
     print('Done')
-if __name__=='__main__': main()
+if __name__=='__main__':
+    try: main()
+    except subprocess.CalledProcessError: raise SystemExit('Cannot read INPUT counters. No settings changed.')
