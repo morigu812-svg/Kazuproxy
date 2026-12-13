@@ -7,6 +7,7 @@ try{token=sessionStorage.getItem(tokenKey)||"";}catch{}
 function remember(value){token=value;try{if(value)sessionStorage.setItem(tokenKey,value);else sessionStorage.removeItem(tokenKey);}catch{}}
 function stopFrames(){if(frameController)frameController.abort();frameController=null;}
 function reset(){
+ closeMovie();$("#words").value="";$("#editor").hidden=true;$("#keyboard").setAttribute("aria-expanded","false");
  stopFrames();remember("");active=false;stream="";seq=0;pendingScroll=0;
  clearTimeout(scrollTimer);scrollTimer=0;renderedUrl="";
  screen.removeAttribute("src");screen.hidden=true;urlInput.value="";
@@ -45,7 +46,7 @@ function paintFrame(d){
  }
 }
 function startFrames(){
- if(!active||!token||document.hidden||frameController)return;
+ if(!$("#player").hidden||!active||!token||document.hidden||frameController)return;
  const controller=new AbortController();frameController=controller;
  (async()=>{
   let retry=400;
@@ -79,11 +80,43 @@ async function action(data){
    remember(guest.session);
   }
   const d=await call("/action",data);
+  if(data.action==="text" && $("#words").value===data.text)$("#words").value="";
   if(d.url){renderedUrl=d.url;urlInput.value=d.url==="about:blank"?"":d.url;}
   lastStatus=d.warning||d.title||"";status.textContent=lastStatus;activate(d.stream);
  }catch(e){status.textContent=e.message;}finally{busy=false;}
 }
-$("#address").addEventListener("submit",e=>{e.preventDefault();action({action:"navigate",url:urlInput.value});});
+const video=$("#player video");
+function closeMovie(){
+ video.pause();video.removeAttribute("src");video.load();
+ $("#player").hidden=true;$("section").hidden=false;
+}
+$("#movie").onclick=()=>{
+ let url;
+ try{url=new URL(urlInput.value);}catch{}
+ if(!url||url.protocol!=="https:"||url.username||url.password){
+  status.textContent="上のアドレス欄にHTTPSの動画ファイルURLを入力してください。";return;
+ }
+ if(!confirm(url.hostname+" にこの端末から直接接続して動画を再生しますか？"))return;
+ $("#player").hidden=false;$("section").hidden=true;
+ stopFrames();video.src=url.href;
+ video.play().catch(()=>{if(!$("#player").hidden)status.textContent="再生ボタンを押すか、対応する動画ファイルのURLを確認してください。";});
+};
+video.onerror=()=>{if(!$("#player").hidden)status.textContent="動画ファイルを直接開けません。通常のWebページは「開く」を使ってください。";};
+$("#closeMovie").onclick=()=>{closeMovie();startFrames();};
+$("#keyboard").onclick=()=>{
+ const panel=$("#editor");panel.hidden=!panel.hidden;
+ $("#keyboard").setAttribute("aria-expanded",String(!panel.hidden));
+ if(!panel.hidden)$("#words").focus();
+};
+function inputAction(data){
+ if(!active||!token){status.textContent="ページを開き、入力したい場所をタップしてください。";return;}
+ if(busy){status.textContent="前の操作が終わってからもう一度押してください。";return;}
+ action(data);
+}
+$("#editor").onsubmit=e=>{e.preventDefault();inputAction({action:"text",text:$("#words").value});};
+$("#words").onkeydown=e=>{if(e.key==="Enter"&&e.isComposing)e.stopPropagation();};
+document.querySelectorAll("[data-key]").forEach(b=>b.onclick=()=>inputAction({action:"key",key:b.dataset.key}));
+$("#address").addEventListener("submit",e=>{e.preventDefault();closeMovie();action({action:"navigate",url:urlInput.value});});
 document.querySelectorAll("[data-action]").forEach(b=>b.onclick=()=>action({action:b.dataset.action}));
 function enqueueScroll(delta){
  if(!active||!Number.isFinite(delta))return;

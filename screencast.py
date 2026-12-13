@@ -27,7 +27,7 @@ class CastPage:
     async def create(cls, browser):
         context = await browser.new_context(
             viewport={"width": app.W, "height": app.H}, device_scale_factor=1,
-            offline=reader.PUBLIC, service_workers="block", accept_downloads=False, java_script_enabled=False)
+            offline=reader.PUBLIC, service_workers="block", accept_downloads=False, java_script_enabled=reader.PUBLIC)
         try:
             async def restrict(route):
                 if reader.allowed(route.request.url) and route.request.method in ("GET", "HEAD"):
@@ -137,15 +137,37 @@ class CastPage:
                 if (type(x) not in (int, float) or type(y) not in (int, float)
                         or not (0 <= x < app.W and 0 <= y < app.H)):
                     raise ValueError("操作位置が不正です。")
-                hit = await p.evaluate("""([x,y]) => {
-                    const e=document.elementFromPoint(x,y);
-                    const a=e && e.closest('a[href]');
-                    return a && a.href;
-                }""", [x, y])
-                if hit and reader.allowed(hit):
-                    await self.navigate(hit)
-                elif hit:
-                    warning = "リンク先は閲覧許可の対象外です。"
+                if self.reader:
+                    await p.mouse.click(x,y)
+                else:
+                    hit = await p.evaluate("""([x,y]) => {
+                        const e=document.elementFromPoint(x,y);
+                        const a=e && e.closest('a[href]');
+                        return a && a.href;
+                    }""", [x, y])
+                    if hit and reader.allowed(hit):
+                        await self.navigate(hit)
+                    elif hit:
+                        warning = "リンク先は閲覧許可の対象外です。"
+            elif action in ("text","key") and self.reader:
+                editable = await p.evaluate("""() => {
+                    const e=document.activeElement;
+                    return !!e && (e.isContentEditable ||
+                        e.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=url]'))
+                        && !e.disabled && !e.readOnly;
+                }""")
+                if not editable:
+                    raise ValueError("先にページ内の検索欄やテキスト欄をタップしてください。")
+                if action=="text":
+                    text=data.get("text")
+                    if not isinstance(text,str) or not 1<=len(text)<=1000:
+                        raise ValueError("文字数は1〜1000文字です。")
+                    await p.keyboard.insert_text(text)
+                else:
+                    key=data.get("key")
+                    if key not in ("Enter","Backspace","ArrowLeft","ArrowRight","Control+a"):
+                        raise ValueError("未対応のキーです。")
+                    await p.keyboard.press(key)
             elif self.reader and action in ("back","forward","reload"):
                 await self.reader.move(p,action)
             elif action == "back":

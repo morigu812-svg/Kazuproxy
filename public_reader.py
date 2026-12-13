@@ -1,5 +1,6 @@
-"""Read public web documents for an offline, script-free browser."""
+"""Read public web documents for an offline, isolated browser."""
 import asyncio
+import html
 import ipaddress
 import os
 import re
@@ -47,6 +48,18 @@ class PublicDNS(aiohttp.resolver.ThreadedResolver):
             raise OSError("Non-public destination")
         return rows
 
+def media_range(value):
+    match = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", value or "bytes=0-")
+    if not match:
+        raise ValueError("動画の範囲指定が不正です。")
+    start = int(match[1])
+    end = start + 2*1024*1024 - 1
+    if match[2]:
+        end = min(end, int(match[2]))
+    if start > end:
+        raise ValueError("動画の範囲指定が不正です。")
+    return f"bytes={start}-{end}"
+
 class Reader:
     def __init__(self):
         self.client=aiohttp.ClientSession(
@@ -59,38 +72,58 @@ class Reader:
         self.last=0
         self.history=[]
         self.cursor=-1
+        self.media_left=0
 
-    async def fetch(self,url,kind):
+    async def fetch(self,url,kind,byte_range=None):
         for _ in range(6):
             if not allowed(url) or self.requests<=0 or self.remaining<=0:
                 raise ValueError("公開HTTPSページの取得条件を満たしていません。")
             self.requests-=1
-            async with self.client.get(URL(url),allow_redirects=False) as response:
+            extra={"Range":media_range(byte_range)} if kind=="media" else {}
+            async with self.client.get(URL(url),headers=extra,allow_redirects=False) as response:
                 if response.status in (301,302,303,307,308):
-                    url=urljoin(url,response.headers["Location"])
+                    dest=urljoin(url,response.headers["Location"])
+                    if kind in ("xhr","fetch","navigation","script") and URL(dest).origin()!=URL(url).origin():
+                        raise ValueError("別のサイトへの転送はできません。")
+                    url=dest
                     continue
                 mime=response.content_type
                 if response.headers.get("Content-Encoding","identity").lower()!="identity":
                     raise ValueError("この圧縮形式には対応していません。")
-                if response.status!=200:
+                if kind=="document" and mime.startswith("video/") and response.status==200:
+                    final=str(response.url)
+                    markup='<meta name="viewport" content="width=device-width"><video controls playsinline style="width:100%;height:95vh" src="'+html.escape(final,quote=True)+'"></video>'
+                    return final,dict(status=200,content_type="text/html",body=markup)
+                if response.status!=200 and not (kind=="media" and response.status==206):
                     raise ValueError(f"閲覧先から HTTP {response.status} が返されました。")
-                if not ((kind=="document" and mime in ("text/html","text/plain","application/xhtml+xml"))
+                if not ((kind in ("document","navigation") and mime in ("text/html","text/plain","application/xhtml+xml"))
+                        or (kind=="script" and mime in ("application/javascript","text/javascript","application/ecmascript","text/ecmascript"))
+                        or (kind in ("fetch","xhr") and (mime in ("application/json","text/plain","text/html") or mime.endswith("+json")))
+                        or (kind=="media" and mime.startswith(("video/","audio/")))
                         or (kind=="stylesheet" and mime=="text/css")
                         or (kind in ("image","document") and mime.startswith("image/"))
                         or (kind=="font" and mime.startswith("font/"))):
                     raise ValueError("このファイル形式は表示できません。")
                 body=bytearray()
                 async for chunk in response.content.iter_chunked(65536):
-                    self.remaining-=len(chunk)
+                    if kind=="media":
+                        self.media_left-=len(chunk)
+                        if self.media_left<0:
+                            raise ValueError("動画の通信量上限に達しました。")
+                    else:
+                        self.remaining-=len(chunk)
                     if self.remaining<0 or len(body)+len(chunk)>5*1024*1024:
                         raise ValueError("ページのサイズが上限を超えました。")
                     body.extend(chunk)
                 headers={"Content-Type":response.headers["Content-Type"],"X-Content-Type-Options":"nosniff"}
-                if kind=="document":
-                    headers["Content-Security-Policy"]="script-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; connect-src 'none'"
-                elif kind=="font":
-                    headers["Access-Control-Allow-Origin"]="*"
-                return str(response.url),dict(headers=headers,body=bytes(body),status=200)
+                for name in ("Access-Control-Allow-Origin","Cross-Origin-Resource-Policy","Accept-Ranges","Content-Range"):
+                    if name in response.headers:
+                        headers[name]=response.headers[name]
+                if kind in ("document","navigation"):
+                    policies=response.headers.getall("Content-Security-Policy",[])
+                    policies.append("frame-src 'none'; object-src 'none'; form-action 'self'; connect-src 'self'; worker-src 'none'; media-src https: blob:; script-src https: 'unsafe-inline'")
+                    headers["Content-Security-Policy"]=", ".join(policies)
+                return str(response.url),dict(headers=headers,body=bytes(body),status=response.status)
         raise ValueError("転送回数が多すぎます。")
 
     async def move(self,page,action):
@@ -102,16 +135,20 @@ class Reader:
         if time.monotonic()-self.last<1:
             raise ValueError("少し待ってから開いてください。")
         self.last=time.monotonic()
-        self.requests=80
+        self.requests=180
+        self.media_left=96*1024*1024
         self.remaining=20*1024*1024
         try:
             async with asyncio.timeout(13):
                 final,document=await self.fetch(url,"document")
         except (aiohttp.ClientError,KeyError,OSError) as exc:
             raise ValueError("公開ページに接続できませんでした。") from exc
+        delivered=False
         async def deliver(route):
-            if (route.request.resource_type=="document" and route.request.method=="GET"
+            nonlocal delivered
+            if (not delivered and route.request.url.split("#")[0]==final.split("#")[0] and route.request.resource_type=="document" and route.request.method=="GET"
                     and route.request.frame==page.main_frame):
+                delivered=True
                 await route.fulfill(**document)
             else:
                 await route.fallback()
@@ -132,9 +169,17 @@ class Reader:
 
     async def resource(self,route):
         req=route.request
-        if req.method=="GET" and req.resource_type in ("stylesheet","image","font"):
+        kind=req.resource_type
+        if kind=="document" and req.frame==req.frame.page.main_frame:
+            kind="navigation"
+        if req.method=="GET" and kind in ("stylesheet","image","font","script","media","fetch","xhr","navigation"):
             try:
-                _,payload=await self.fetch(req.url,req.resource_type)
+                if kind in ("fetch","xhr") and URL(req.url).origin()!=URL(req.frame.url).origin():
+                    return await route.abort()
+                final,payload=await self.fetch(req.url,kind,req.headers.get("range"))
+                if kind=="navigation":
+                    self.history=(self.history[:self.cursor+1]+[req.url])[-100:]
+                    self.cursor=len(self.history)-1
             except (aiohttp.ClientError,ValueError,OSError,KeyError,RuntimeError):
                 pass
             else:

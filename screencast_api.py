@@ -14,7 +14,7 @@ from static_api import https_origin
 
 PATHS = frozenset({"/api/login", "/api/session", "/api/action", "/api/frame", "/api/logout"})
 HEADERS = frozenset({"authorization", "content-type", "x-browser-request"})
-ACTIONS = frozenset({"navigate", "click", "back", "forward", "reload", "scroll"})
+ACTIONS = frozenset({"navigate", "click", "back", "forward", "reload", "scroll", "text", "key"})
 
 def bearer(request):
     match = re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})", request.headers.get("Authorization", ""))

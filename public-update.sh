@@ -23,14 +23,18 @@ trap rollback ERR
 sudo install -m 644 screencast.py screencast_api.py public_reader.py "$dir/"
 sudo sed -i '/^KAZUPROXY_PUBLIC_READER=/d' "$envfile"
 echo KAZUPROXY_PUBLIC_READER=1 | sudo tee -a "$envfile" >/dev/null
-sudo systemctl restart "$unit"
+sudo install -m 644 check-interactive.py "$dir/"
+exe=$(sudo sed -n 's/^CHROMIUM_EXECUTABLE=//p' "$envfile")
+sudo systemctl stop "$unit"
+sudo -u kazucdp env CHROMIUM_EXECUTABLE="$exe" "$dir/venv/bin/python" "$dir/check-interactive.py"
+sudo systemctl start "$unit"
 for i in {1..75}; do
   if curl -fs --max-time 2 http://127.0.0.1:18083/ready | grep -q '"chromium": true'; then
     sudo iptables -C OUTPUT -m owner --uid-owner kazucdp -j KAZU_CDP
     sudo ip6tables -C OUTPUT -m owner --uid-owner kazucdp -j KAZU_CDP
     python3 check-guest.py --public
     trap - ERR
-    echo 'PUBLIC HTTPS READER OK'
+    echo 'INTERACTIVE READER OK'
     exit 0
   fi
   sleep 1
