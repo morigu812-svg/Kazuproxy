@@ -105,6 +105,32 @@ ExecStop=$helper stop
 [Install]
 WantedBy=multi-user.target
 UNIT
+wait_local(){
+  local phase=$1 attempt code
+  local args=(--noproxy '*' --resolve "$host:18443:127.0.0.1" --connect-timeout 1 --max-time 3 -sS -o "$tmp/local" -w '%{http_code}')
+  for attempt in {1..30}; do
+    if [[ $phase == proof ]]; then
+      if code=$(curl "${args[@]}" "https://$host:18443/api/session?kzproof=$nonce" 2>"$tmp/error") &&
+         [[ $code == 200 && $(cat "$tmp/local") == 127.0.0.1 ]]; then
+        echo "Local challenge OK (attempt $attempt)"
+        return 0
+      fi
+    else
+      if code=$(curl "${args[@]}" -H "Origin: $origin" -H 'Content-Type: application/json' -H 'X-Browser-Request: 1' -d '{}' "https://$host:18443/api/session" 2>"$tmp/error") &&
+         [[ $code == 401 ]] && python3 -c 'import json,sys;sys.exit(not isinstance(json.load(open(sys.argv[1])).get("error"),str))' "$tmp/local"; then
+        echo "Local API HTTP 401 OK (attempt $attempt)"
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  echo "Local $phase failed: HTTP $code"
+  cat "$tmp/error"
+  ss -H -ltn 'sport = :18443'
+  sudo systemctl is-active nginx || true
+  sudo tail -n 100 /var/log/nginx/error.log | grep -E 'emerg|alert|bind\(' | grep -v 'request:' | tail -4 || true
+  return 1
+}
 rollback(){
   trap - ERR INT TERM
   set +e
@@ -118,11 +144,15 @@ rollback(){
 }
 trap rollback ERR INT TERM
 sudo install -m 644 "$tmp/proof" "$file"
+if ! sudo nginx -T 2>"$tmp/nginx-test" | grep -F "# configuration file $file:" >/dev/null; then
+  cat "$tmp/nginx-test"
+  echo "nginx did not load $file"
+  rollback
+fi
 sudo nginx -t
 sudo systemctl reload nginx
-sleep 1
-echo 'Local isolated API'
-[[ $(curl -fsS --max-time 5 --resolve "$host:18443:127.0.0.1" "https://$host:18443/api/session?kzproof=$nonce") == 127.0.0.1 ]] || rollback
+echo 'Waiting for local challenge'
+wait_local proof || rollback
 sudo install -m 755 "$tmp/route" "$helper"
 sudo install -m 644 "$tmp/unit" "/etc/systemd/system/$unit"
 sudo systemctl daemon-reload
@@ -146,9 +176,8 @@ sudo install -m 755 "$tmp/route" "$helper"
 sudo install -m 644 "$tmp/site" "$file"
 sudo nginx -t
 sudo systemctl reload nginx
-sleep 1
+wait_local api || rollback
 sudo systemctl start "$unit"
-probe --resolve "$host:18443:127.0.0.1" "https://$host:18443/api/session" || rollback
 echo 'Render after' 
 for n in 1 2 3; do
   probe "$origin/api/session" || rollback
