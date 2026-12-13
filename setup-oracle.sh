@@ -20,8 +20,11 @@ cd "$dest"
 python3 -m venv venv
 source venv/bin/activate
 python -m pip install -q -r requirements-oracle.txt
-python -m playwright install chromium --only-shell
-unset CHROMIUM_EXECUTABLE
+if [[ -z "${CHROMIUM_EXECUTABLE:-}" ]]; then
+  python -m playwright install chromium --only-shell
+else
+  [[ -x "$CHROMIUM_EXECUTABLE" ]] || exit 1
+fi
 export MAX_SESSIONS=5
 python check_cast.py
 if [[ ! -e service.env ]]; then
@@ -34,6 +37,10 @@ with open("service.env","x") as f:
     print("MAX_SESSIONS=5", file=f)
     print("PORT=18083", file=f)
 PY
+fi
+sed -i "/^CHROMIUM_EXECUTABLE=/d" service.env
+if [[ -n "${CHROMIUM_EXECUTABLE:-}" ]]; then
+  printf "CHROMIUM_EXECUTABLE=%s\n" "$CHROMIUM_EXECUTABLE" >> service.env
 fi
 file="$HOME/.config/systemd/user/$unit"
 if [[ -e "$file" ]] && ! grep -qx '# Managed by Kazuproxy' "$file"; then echo "Existing unit: $file"; exit 1; fi
