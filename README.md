@@ -46,3 +46,9 @@ MAX_SESSIONS=5 python check_cast.py
 ```
 
 ローカル生成の5ページでタイトル、JPEGの受信、スクロール後の画像更新、6人目の拒否を確認します。成功すると PASS が表示されます。Renderからの通信や実サイトでの負荷は別途確認が必要です。
+
+## Oracleのローカル起動
+
+専用の一般ユーザー、Python 3.11以上とvenv、systemdユーザーセッション、Chromium用のOSライブラリがあるLinuxで `bash setup-oracle.sh` を実行します。Playwright版Chromiumを使用します。5画面の検査に成功するとユーザーサービスを起動し、ローカルのヘルスチェック後に自動起動を有効にします。ログアウト後も運用する場合は管理者が専用ユーザーのlinger設定を確認してください。
+
+設定は `~/.local/share/kazuproxy-cdp/service.env` に初回のみ作成します。パスワードをチャットやGitに貼らないでください。初期の許可先は example.org のみです。設定変更後は `systemctl --user restart kazuproxy-cdp`、停止は `systemctl --user disable --now kazuproxy-cdp`。READYはローカル起動成功を示します。公開前に上記の隔離とTLS入口を別途構成してください。
