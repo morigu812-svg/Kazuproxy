@@ -42,26 +42,65 @@ def edit(body):
         proxy_pass http://127.0.0.1:18083;
         proxy_set_header Cookie "";
         proxy_set_header Host $host;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header Access-Control-Request-Method $http_access_control_request_method;
+        proxy_set_header Access-Control-Request-Headers $http_access_control_request_headers;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Browser-Request $http_x_browser_request;
+        proxy_pass_header Access-Control-Allow-Origin;
+        proxy_pass_header Access-Control-Allow-Headers;
+        proxy_pass_header Access-Control-Allow-Methods;
+        proxy_intercept_errors off;
         proxy_cache off;
         access_log off;
     }
 """ % action
     return body[:pos]+routes+body[pos:]
 
-def verify():
+def probe(action, tls, post=False):
+    args = ["curl","--noproxy","*","-sS","--max-time","8","-D","-","-o","/dev/null",
+            "-H","Origin: "+origin]
+    if tls:
+        args += ["--resolve",host+":443:127.0.0.1"]
+    if post:
+        args += ["-H","Content-Type: application/json","-H","X-Browser-Request: 1","--data","{}"]
+    else:
+        args += ["-X","OPTIONS","-H","Access-Control-Request-Method: POST",
+                 "-H","Access-Control-Request-Headers: authorization,content-type,x-browser-request"]
+    base = "https://"+host if tls else "http://127.0.0.1:18083"
+    lines = run(*args,base+"/api/"+action).splitlines()
+    status = lines[0].split()[1] if lines else "empty"
+    def values(key):
+        return [s.partition(":")[2].strip() for s in lines if s.partition(":")[0].lower()==key]
+    allowed = values("access-control-allow-origin")
+    valid = allowed == [origin] and status == ("401" if post else "204")
+    if not post:
+        headers = set(",".join(values("access-control-allow-headers")).lower().replace(" ","").split(","))
+        valid = valid and {"authorization","content-type","x-browser-request"} <= headers
+        valid = valid and "POST" in ",".join(values("access-control-allow-methods")).split(",")
+    if not valid:
+        raise RuntimeError(f"{base} {action} {'POST' if post else 'OPTIONS'} HTTP={status} "
+                           f"origin={allowed} "
+                           f"methods={values('access-control-allow-methods')} headers={values('access-control-allow-headers')}")
+
+def verify(tls=True):
     for action in actions:
-        result = run("curl","--noproxy","*","-sS","--max-time","8","-D","-","-o","/dev/null",
-                     "--resolve",host+":443:127.0.0.1","-X","OPTIONS","-H","Origin: "+origin,
-                     "-H","Access-Control-Request-Method: POST",
-                     "-H","Access-Control-Request-Headers: authorization,content-type,x-browser-request",
-                     "https://"+host+"/api/"+action)
-        if result.split()[1] != "204" or "access-control-allow-origin: "+origin not in result.lower():
-            raise RuntimeError("HTTPS preflight failed: "+action)
+        for attempt in range(5 if tls else 1):
+            try:
+                probe(action,tls)
+                break
+            except RuntimeError:
+                if not tls or attempt==4:
+                    raise
+                time.sleep(1)
+    probe("session",tls,post=True)
+    print("HTTPS" if tls else "Local", "CORS and authentication OK")
 
 def main():
     if socket.gethostbyname(host) != "129.225.206.77":
         raise RuntimeError("DNS mismatch")
     run("curl","-fsS","--max-time","5","http://127.0.0.1:18083/health")
+    verify(False)
     path = select(run("sudo","nginx","-T"))
     original = run("sudo","cat",str(path))
     updated = edit(original)
