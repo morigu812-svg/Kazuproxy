@@ -1,9 +1,12 @@
 # Kazuproxy
 
-RenderとOracleを分離した、本人専用・許可済みWebサイトの閲覧用クラウドブラウザの試作版です。iframe不使用。PC-LINKおよびLINK BASE本体とは独立したプロジェクトです。
+RenderとOracleを分離した、許可された利用者専用・許可済みWebサイトの閲覧用クラウドブラウザの試作版です。iframe不使用。PC-LINKおよびLINK BASE本体とは独立したプロジェクトです。
 
 ## 構成
 Renderは認証と画面表示、Oracleはサンドボックス付きChromiumで承認済みHTTPSサイトの読み取り専用描画を担当します。初期許可先はexample.orgです。WebページのJavaScript、フォーム送信、ダウンロードは無効。URLは画面内の専用アドレス欄に表示され、Safari等の本物のURLはRenderのままです。
+
+## 同時利用
+最大5つの独立したセッション。MAX_SESSIONS（1〜5、既定5）を両サーバーに同じ値で設定できます。RenderはログインCookieをセッションごとに管理し、Oracleは1つのChromiumプロセスの独立したBrowserContextでページ、Cookie、閲覧履歴を分離します。Oracleの操作は省メモリ・省CPUのため直列処理です。5分間無操作でセッションを解放し、6人目以降は空き待ちとなります。認証は現段階では共有パスワード方式です。信頼された利用者だけに限定し、Chromiumのコンテキスト分離はOSレベルの分離の代替ではありません。1GB程度のVMで5人同時の性能を保証するものではありません。
 
 ## デプロイ前の要件
 RenderではPython Web Service、起動コマンド `python app.py`、ヘルスチェック `/health` を使用。BROWSER_MODE=render、BROWSER_PASSWORD（16文字以上）、ORACLE_BROWSER_TOKEN（ランダムな32文字以上）、ORACLE_BROWSER_URL（信頼済みHTTPS接続先）を設定。秘密情報はコミットしないこと。

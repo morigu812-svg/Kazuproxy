@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s), status=$("#status"), screen=$("#screen");
 let busy=false;
 async function call(path,data){
  const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Browser-Request":"1"},body:JSON.stringify(data)});
- const d=await r.json();if(!r.ok||d.error)throw Error(d.error||"通信エラー");return d;
+ const d=await r.json();if(r.status===401&&path!=="/login"){screen.removeAttribute("src");screen.hidden=true;$("#url").value="";$("#browser").hidden=true;$("#login").hidden=false;}if(!r.ok||d.error)throw Error(d.error||"通信エラー");return d;
 }
 async function action(data){
  if(busy)return;busy=true;status.textContent="読み込み中…";

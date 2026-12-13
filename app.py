@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import time
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,9 +23,41 @@ HOSTS = frozenset(s.strip().lower() for s in os.environ.get(
 W, H = 1100, 700
 LIMIT = 8192
 MAX_RESPONSE = 2_000_000
+MAX_SESSIONS = min(5, max(1, int(os.environ.get("MAX_SESSIONS", "5"))))
+IDLE_SECONDS = 300
+SESSION_SECONDS = 3600
 SESSION = {}
+SESSION_LOCK = threading.RLock()
 AUTH_FAILURES = {}
-worker = None
+ORACLE_SLOTS = threading.BoundedSemaphore(MAX_SESSIONS)
+pool = None
+
+def prune_sessions(now):
+    # Caller holds SESSION_LOCK.
+    for sid, (idle, absolute) in list(SESSION.items()):
+        if min(idle, absolute) <= now:
+            SESSION.pop(sid, None)
+
+def lookup_session(sid, now, touch=True):
+    with SESSION_LOCK:
+        prune_sessions(now)
+        if sid not in SESSION:
+            return None
+        idle, absolute = SESSION[sid]
+        if touch:
+            SESSION[sid] = (now + IDLE_SECONDS, absolute)
+        return sid
+
+def new_session(existing, now):
+    with SESSION_LOCK:
+        prune_sessions(now)
+        if existing in SESSION:
+            return lookup_session(existing, now)
+        if len(SESSION) >= MAX_SESSIONS:
+            return None
+        sid = secrets.token_urlsafe(32)
+        SESSION[sid] = (now + IDLE_SECONDS, now + SESSION_SECONDS)
+        return sid
 
 def approved_url(url):
     if not isinstance(url, str) or len(url) > 2048 or any(ord(c) <= 32 for c in url):
@@ -41,20 +74,14 @@ def compare(a, b):
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 class Browser:
-    def __init__(self):
-        from playwright.sync_api import sync_playwright
-        self.pw = sync_playwright().start()
+    def __init__(self, browser):
+        self.context = browser.new_context(
+            viewport={"width": W, "height": H}, device_scale_factor=1,
+            service_workers="block", accept_downloads=False,
+            java_script_enabled=False)
         try:
-            self.browser = self.pw.chromium.launch(
-                headless=True, chromium_sandbox=True,
-                args=["--disable-background-networking", "--disable-quic",
-                      "--disable-dev-shm-usage"])
-            self.context = self.browser.new_context(
-                viewport={"width": W, "height": H}, device_scale_factor=1,
-                service_workers="block", accept_downloads=False,
-                java_script_enabled=False)
             def restrict(route):
-                if approved_url(route.request.url):
+                if approved_url(route.request.url) and route.request.method in ("GET", "HEAD"):
                     route.continue_()
                 else:
                     route.abort()
@@ -66,15 +93,12 @@ class Browser:
             self.page.set_default_navigation_timeout(12000)
             self.page.on("download", lambda d: d.cancel())
         except Exception:
-            self.pw.stop()
+            self.context.close()
             raise
         self.last = time.monotonic()
 
     def close(self):
-        try:
-            self.browser.close()
-        finally:
-            self.pw.stop()
+        self.context.close()
 
     def perform(self, d):
         self.last = time.monotonic()
@@ -121,6 +145,68 @@ class Browser:
         return {"url": p.url, "title": p.title()[:200], "image": base64.b64encode(image).decode("ascii"),
                 "warning": warning}
 
+class BrowserPool:
+    """Single Chromium process, independent storage and page per session."""
+    def __init__(self, factory=None):
+        self.sessions = {}
+        self.pw = None
+        self.browser = None
+        self.factory = factory
+
+    def acquire(self, sid):
+        self.prune(time.monotonic())
+        if sid in self.sessions:
+            return self.sessions[sid]
+        if len(self.sessions) >= MAX_SESSIONS:
+            raise ValueError("同時利用の上限に達しました。少し時間をおいて再試行してください。")
+        if self.factory:
+            context = self.factory()
+        else:
+            if self.browser is None:
+                from playwright.sync_api import sync_playwright
+                self.pw = sync_playwright().start()
+                try:
+                    self.browser = self.pw.chromium.launch(
+                        headless=True, chromium_sandbox=True,
+                        args=["--disable-background-networking", "--disable-quic",
+                              "--disable-dev-shm-usage"])
+                except Exception:
+                    self.pw.stop()
+                    self.pw = None
+                    raise
+            try:
+                context = Browser(self.browser)
+            except Exception:
+                if not self.sessions:
+                    self.shutdown_browser()
+                raise
+        self.sessions[sid] = context
+        return context
+
+    def release(self, sid):
+        context = self.sessions.pop(sid, None)
+        if context:
+            try:
+                context.close()
+            finally:
+                if not self.sessions:
+                    self.shutdown_browser()
+
+    def shutdown_browser(self):
+        browser, pw = self.browser, self.pw
+        self.browser = self.pw = None
+        try:
+            if browser:
+                browser.close()
+        finally:
+            if pw:
+                pw.stop()
+
+    def prune(self, now):
+        for sid, context in list(self.sessions.items()):
+            if now - context.last >= IDLE_SECONDS:
+                self.release(sid)
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -133,7 +219,7 @@ def oracle_call(d):
         data=json.dumps(d).encode(), method="POST",
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN})
     try:
-        with urllib.request.build_opener(NoRedirect()).open(req, timeout=35) as r:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=100) as r:
             data = r.read(MAX_RESPONSE + 1)
             if len(data) > MAX_RESPONSE:
                 raise RuntimeError("response exceeds limit")
@@ -174,10 +260,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise ValueError("invalid body")
         return d
 
-    def logged_in(self):
+    def session_id(self, touch=True):
         cookie = self.headers.get("Cookie", "")
-        m = re.search(r"(?:^|;\s*)browser_session=([A-Za-z0-9_-]+)(?:;|$)", cookie)
-        return bool(m and SESSION.get(m.group(1), 0) > time.monotonic())
+        m = re.search(r"(?:^|;\s*)browser_session=([A-Za-z0-9_-]{43})(?:;|$)", cookie)
+        return lookup_session(m.group(1), time.monotonic(), touch) if m else None
 
     def do_GET(self):
         if self.path == "/health":
@@ -192,7 +278,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(404, {"error": "not found"})
 
     def do_POST(self):
-        global worker
         try:
             if MODE == "oracle":
                 if self.path != "/action":
@@ -200,45 +285,59 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not compare(self.headers.get("Authorization", ""), "Bearer " + TOKEN):
                     return self.respond(401, {"error": "unauthorized"})
                 d = self.read_json()
+                sid = d.get("session")
+                if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", sid):
+                    return self.respond(400, {"error": "セッションが不正です。"})
+                pool.prune(time.monotonic())
                 if d.get("action") == "close":
-                    if worker:
-                        worker.close()
-                        worker = None
+                    pool.release(sid)
                     return self.respond(200, {"closed": True})
-                if worker is None:
-                    worker = Browser()
-                return self.respond(200, worker.perform(d))
+                if sid not in pool.sessions and d.get("action") != "navigate":
+                    return self.respond(400, {"error": "閲覧セッションが休止しました。URLを開き直してください。"})
+                return self.respond(200, pool.acquire(sid).perform(d))
             if self.headers.get("X-Browser-Request") != "1":
                 return self.respond(403, {"error": "invalid request"})
             d = self.read_json()
             if self.path == "/login":
                 now = time.monotonic()
-                # Global retry cap avoids unbounded brute force attempts.
-                recent = [t for t in AUTH_FAILURES.get("login", []) if now - t < 60]
-                AUTH_FAILURES["login"] = recent
-                if len(recent) >= 8:
-                    return self.respond(429, {"error": "60秒後に再試行してください。"})
-                supplied = d.get("password")
-                if not isinstance(supplied, str) or not compare(supplied, PASSWORD):
-                    recent.append(now)
-                    return self.respond(401, {"error": "パスワードが違います。"})
-                if SESSION:
-                    oracle_call({"action": "close"})
-                SESSION.clear()
-                sid = secrets.token_urlsafe(32)
-                SESSION[sid] = now + 3600
+                with SESSION_LOCK:
+                    recent = [t for t in AUTH_FAILURES.get("login", []) if now - t < 60]
+                    AUTH_FAILURES["login"] = recent
+                    if len(recent) >= 8:
+                        return self.respond(429, {"error": "60秒後に再試行してください。"})
+                    supplied = d.get("password")
+                    if not isinstance(supplied, str) or not compare(supplied, PASSWORD):
+                        recent.append(now)
+                        return self.respond(401, {"error": "パスワードが違います。"})
+                    sid = new_session(self.session_id(touch=False), now)
+                if sid is None:
+                    return self.respond(429, {"error": "現在5人までの同時利用上限に達しています。"})
                 return self.respond(200, {"ok": True}, cookie="browser_session=" + sid +
                     "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600")
-            if not self.logged_in():
-                return self.respond(401, {"error": "ログインしてください。"})
+            sid = self.session_id()
+            if not sid:
+                return self.respond(401, {"error": "セッションが終了しました。ログインしてください。"})
             if self.path == "/logout":
-                oracle_call({"action": "close"})
-                SESSION.clear()
+                with SESSION_LOCK:
+                    SESSION.pop(sid, None)
+                try:
+                    if ORACLE_SLOTS.acquire(blocking=False):
+                        try:
+                            oracle_call({"action": "close", "session": sid})
+                        finally:
+                            ORACLE_SLOTS.release()
+                except Exception:
+                    pass  # Oracle also expires idle sessions independently.
                 return self.respond(200, {"ok": True},
                     cookie="browser_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
             if self.path != "/action":
                 return self.respond(404, {"error": "not found"})
-            self.respond(200, oracle_call(d))
+            if not ORACLE_SLOTS.acquire(blocking=False):
+                return self.respond(429, {"error": "混み合っています。もう一度お試しください。"})
+            try:
+                self.respond(200, oracle_call(dict(d, session=sid)))
+            finally:
+                ORACLE_SLOTS.release()
         except ValueError as e:
             self.respond(400, {"error": str(e)[:250]})
         except Exception:
@@ -251,16 +350,19 @@ def main():
         raise SystemExit("Set BROWSER_PASSWORD (16+ characters) and ORACLE_BROWSER_URL")
     if MODE == "oracle" and not HOSTS:
         raise SystemExit("Set APPROVED_HOSTS")
-    # Single worker by design: Playwright's synchronous API stays on one thread.
-    server = http.server.HTTPServer(("127.0.0.1" if MODE == "oracle" else "0.0.0.0",
-                                    int(os.environ.get("PORT", "18083" if MODE == "oracle" else "10000"))), Handler)
-    server.timeout = 1
-    global worker
-    while True:
-        server.handle_request()
-        if MODE == "oracle" and worker and time.monotonic() - worker.last > 180:
-            worker.close()
-            worker = None
+    # Keep Oracle Playwright operations serialized to limit CPU demand.
+    # Render can accept independent clients while Oracle processes queued actions.
+    global pool
+    if MODE == "oracle":
+        pool = BrowserPool()
+        server = http.server.HTTPServer(("127.0.0.1", int(os.environ.get("PORT", "18083"))), Handler)
+        server.timeout = 1
+        while True:
+            server.handle_request()
+            pool.prune(time.monotonic())
+    else:
+        server = http.server.ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), Handler)
+        server.serve_forever()
 
 if __name__ == "__main__":
     main()
