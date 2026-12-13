@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run as a dedicated, unprivileged Linux account.
-set -euo pipefail
+set -Eeu -o pipefail
+trap 'rc=$?; echo "FAILED: $0 line $LINENO (exit $rc)" >&2' ERR
 umask 077
 cd "$(dirname "$0")"
 if (( EUID == 0 )); then echo '一般ユーザーで実行してください。'; exit 1; fi
