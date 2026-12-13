@@ -5,13 +5,12 @@ let busy=false, token="", active=false, stream="", seq=0, frameController=null, 
 let renderedUrl="", lastStatus="";
 try{token=sessionStorage.getItem(tokenKey)||"";}catch{}
 function remember(value){token=value;try{if(value)sessionStorage.setItem(tokenKey,value);else sessionStorage.removeItem(tokenKey);}catch{}}
-function showBrowser(){$("#login").hidden=true;$("#browser").hidden=false;}
 function stopFrames(){if(frameController)frameController.abort();frameController=null;}
 function reset(){
  stopFrames();remember("");active=false;stream="";seq=0;pendingScroll=0;
  clearTimeout(scrollTimer);scrollTimer=0;renderedUrl="";
  screen.removeAttribute("src");screen.hidden=true;urlInput.value="";
- $("#browser").hidden=true;$("#login").hidden=false;
+ lastStatus="";
 }
 async function call(path,data,outerSignal){
  if(!api)throw Error("Oracle接続先が未設定です。");
@@ -71,21 +70,19 @@ function activate(nextStream){
  active=true;startFrames();
 }
 async function action(data){
- if(busy||!token)return;
+ if(busy||(!token&&data.action!=="navigate"))return;
  if(data.action!=="scroll")pendingScroll=0;
  busy=true;status.textContent=data.action==="scroll"?lastStatus:"読み込み中…";
  try{
+  if(!token){
+   const guest=await call("/login",{url:data.url});
+   remember(guest.session);
+  }
   const d=await call("/action",data);
   if(d.url){renderedUrl=d.url;urlInput.value=d.url==="about:blank"?"":d.url;}
   lastStatus=d.warning||d.title||"";status.textContent=lastStatus;activate(d.stream);
  }catch(e){status.textContent=e.message;}finally{busy=false;}
 }
-$("#login").addEventListener("submit",async e=>{
- e.preventDefault();if(busy||!api)return;busy=true;
- const input=$("#password");
- try{const d=await call("/login",{password:input.value});remember(d.session);showBrowser();status.textContent="URLを入力してください。";}
- catch(e){status.textContent=e.message;}finally{input.value="";busy=false;}
-});
 $("#address").addEventListener("submit",e=>{e.preventDefault();action({action:"navigate",url:urlInput.value});});
 document.querySelectorAll("[data-action]").forEach(b=>b.onclick=()=>action({action:b.dataset.action}));
 function enqueueScroll(delta){
@@ -115,16 +112,18 @@ function endTouch(e){if(touch&&e.pointerId===touch.id){if(touch.drag)suppressCli
 screen.addEventListener("pointerup",endTouch);screen.addEventListener("pointercancel",endTouch);
 screen.onclick=e=>{if(Date.now()<suppressClickUntil)return;const r=screen.getBoundingClientRect();action({action:"click",x:Math.floor((e.clientX-r.left)*1100/r.width),y:Math.floor((e.clientY-r.top)*700/r.height)});};
 $("#logout").onclick=async()=>{
- if(busy)return;busy=true;
+ if(busy)return;
+ if(!token){reset();return;}
+ busy=true;
  try{await call("/logout",{});reset();status.textContent="終了しました。";}
  catch(e){status.textContent=e.message;}finally{busy=false;}
 };
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopFrames();else startFrames();});
 async function start(){
  if(!api){reset();status.textContent="Oracle接続先が未設定です。管理者に連絡してください。";return;}
- $("#login button").disabled=false;if(!token)return;
+ if(!token){status.textContent="閲覧先のURLを入力してください。";return;}
  busy=true;status.textContent="セッションを確認中…";
- try{const d=await call("/session",{});showBrowser();status.textContent="URLを入力してください。";if(d.active)activate();}
+ try{const d=await call("/session",{});status.textContent="URLを入力してください。";if(d.active)activate();}
  catch(e){status.textContent=e.message;}finally{busy=false;}
 }
 start();
