@@ -28,6 +28,9 @@ async def security(request, handler):
     try:
         if request.path == "/health" and request.method == "GET":
             response = reply({"ok": True, "mode": "cdp-screencast"})
+        elif request.path == "/ready" and request.method == "GET":
+            ready = request.app["pool"].ready()
+            response = reply({"chromium": ready}, 200 if ready else 503)
         elif request.path not in PATHS:
             response = reply({"error": "not found"}, 404)
         elif not allowed:
@@ -117,7 +120,7 @@ async def api(request):
     if path == "/api/logout":
         with app.SESSION_LOCK:
             app.SESSION.pop(sid, None)
-        await pool.release(sid)
+        # Maintenance closes invalidated contexts without delaying logout.
         return reply({"ok": True})
     if path == "/api/frame":
         page = pool.sessions.get(sid)
@@ -178,15 +181,19 @@ async def maintain(server):
         while True:
             try:
                 await cleanup_once(server)
-                await server["pool"].expire_idle()
             except Exception:
                 pass
             await asyncio.sleep(1)
     async def warm():
-        try:
-            await asyncio.wait_for(server["pool"].warm(), 22)
-        except Exception:
-            logging.warning("Chromium warmup failed; will retry on first use")
+        delay = 2
+        while True:
+            try:
+                await asyncio.wait_for(server["pool"].warm(), 30)
+                delay = 2
+            except Exception:
+                delay = min(30, delay * 2)
+                logging.warning("Chromium startup failed; retrying in %ss", delay)
+            await asyncio.sleep(delay)
     warming = asyncio.create_task(warm())
     task = asyncio.create_task(run())
     try:

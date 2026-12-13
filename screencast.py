@@ -176,7 +176,6 @@ class CastPool:
         self.pw = None
         self.browser = None
         self.factory = factory
-        self.idle_since = None
         self.launch_ms = 0
 
     async def ensure_browser(self):
@@ -199,20 +198,15 @@ class CastPool:
                 self.pw = None
                 raise
             self.launch_ms = round((time.monotonic()-started)*1000)
-            self.idle_since = time.monotonic()
 
     async def warm(self):
-        if not self.factory:
-            async with self.lock:
-                await self.ensure_browser()
-
-    async def expire_idle(self):
-        if self.sessions or self.browser is None:
+        if self.factory or self.ready():
             return
         async with self.lock:
-            if not self.sessions and self.idle_since is not None and time.monotonic()-self.idle_since >= 180:
-                await self.shutdown_browser()
+            await self.ensure_browser()
 
+    def ready(self):
+        return self.browser is not None and self.browser.is_connected()
 
     async def acquire(self, sid):
         async with self.lock:
@@ -233,7 +227,6 @@ class CastPool:
                     if not self.sessions:
                         await self.shutdown_browser()
                     raise
-            self.idle_since = None
             self.sessions[sid] = page
             return page
 
@@ -247,8 +240,6 @@ class CastPool:
                     if not self.sessions:
                         await self.shutdown_browser()
                     raise
-                if not self.sessions:
-                    self.idle_since = time.monotonic()
 
     async def shutdown_browser(self):
         browser, pw = self.browser, self.pw

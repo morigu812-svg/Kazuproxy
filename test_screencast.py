@@ -130,7 +130,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConcurrentFrameTests(unittest.IsolatedAsyncioTestCase):
-    async def test_idle_browser_reuse_and_expiry(self):
+    async def test_idle_browser_reuse_until_shutdown(self):
         pool = CastPool()
         browser = Mock()
         browser.close = AsyncMock()
@@ -140,14 +140,35 @@ class ConcurrentFrameTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(await pool.acquire("a"),one)
             await pool.release("a")
             one.close.assert_awaited_once()
-            await pool.expire_idle()
+            await pool.warm()
             browser.close.assert_not_awaited()
             self.assertIs(await pool.acquire("b"),two)
             await pool.release("b")
-            pool.idle_since -= 181
-            await pool.expire_idle()
+            with patch("screencast.time.monotonic",return_value=999999999):
+                await pool.warm()
+                browser.close.assert_not_awaited()
+            await pool.close()
             browser.close.assert_awaited_once()
             self.assertIsNone(pool.browser)
+
+    async def test_disconnected_browser_restarts(self):
+        pool = CastPool()
+        old = Mock()
+        old.is_connected.return_value = False
+        old.close = AsyncMock()
+        pool.browser = old
+        pool.sessions["stale"] = Mock()
+        with patch("playwright.async_api.async_playwright") as start:
+            pw = AsyncMock()
+            fresh = Mock()
+            fresh.is_connected.return_value = True
+            pw.chromium.launch.return_value = fresh
+            start.return_value.start = AsyncMock(return_value=pw)
+            await pool.warm()
+            await pool.warm()
+            self.assertFalse(pool.sessions)
+            self.assertIs(pool.browser, fresh)
+            pw.chromium.launch.assert_awaited_once()
 
     async def test_five_streams(self):
         async def factory():
