@@ -1,6 +1,7 @@
 "use strict";
 const $=s=>document.querySelector(s), status=$("#status"), screen=$("#screen"), urlInput=$("#url");
-const api=window.KAZUPROXY_API_URL||"";
+const configuredApi=window.KAZUPROXY_API_URL||"";
+let api=configuredApi;
 let busy=false, token="", active=false, stream="", seq=0, frameController=null, pendingScroll=0, scrollTimer=0;
 let renderedUrl="", lastStatus="";
 async function call(path,data,outerSignal){
@@ -13,7 +14,21 @@ async function call(path,data,outerSignal){
  try{
   const r=await fetch(api+"/api"+path,{method:"POST",credentials:"omit",cache:"no-store",
    redirect:"error",referrerPolicy:"no-referrer",headers,body:JSON.stringify(data),keepalive:path==="/logout",signal:controller.signal});
-  const d=await r.json();
+  let d;
+  try{d=await r.json();}
+  catch(err){
+   if(controller.signal.aborted)throw err;
+   // Only retry an initial guest login. Never replay actions or send a session to another origin.
+   if(path==="/login"&&!sentToken&&api===window.location?.origin&&[502,503,504].includes(r.status)){
+    api=window.KAZUPROXY_FALLBACK_URL||configuredApi;
+    if(api!==configuredApi)return call(path,data,outerSignal);
+   }
+   throw Error("APIから正しい応答が届きませんでした（HTTP "+r.status+"・"+path.slice(1)+"）。");
+  }
+  if(!d||typeof d!=="object"||Array.isArray()||
+     (r.ok&&!d.error&&path==="/login"&&!(typeof d.session==="string"&&d.session))){
+   throw Error("APIの応答形式が不正です（"+path.slice(1)+"）。");
+  }
   if(r.status===401&&path!=="/login"&&token===sentToken){token="";active=false;status.textContent="セッション切れです。再読み込みしてください。";}
   if(!r.ok||d.error)throw Error(d.error||"通信エラー");
   return d;

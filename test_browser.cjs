@@ -55,3 +55,17 @@ test("Error recovery, frame, and logout",async()=>{
  assert.equal(run("current().url"),"https://example.org/page");
  await $("#logout").onclick();assert.equal(run("token+current().url"),"");
 });
+test("Safari empty 502 response falls back once only on initial login",async()=>{
+ const {run}=setup();
+ run('window.location={origin:api};window.KAZUPROXY_FALLBACK_URL="https://direct.example";let calls=[]; fetch=async url=>{calls.push(url);return url.startsWith("https://direct.example")?{ok:true,status:200,json:async()=>({session:"ok"})}:{status:502,json:async()=>{throw new SyntaxError("bad")}}}');
+ assert.equal((await run('call("/login",{})')).session,"ok");
+ assert.equal(run("calls.length"),2);
+ run('api=configuredApi;token="abc"');
+ await assert.rejects(run('call("/action",{})'),/HTTP 502/);
+ assert.equal(run("calls.length"),3);
+});
+test("Malformed login response fails clearly",async()=>{
+ const {run}=setup();
+ run('fetch=async()=>({ok:true,status:200,json:async()=>({})})');
+ await assert.rejects(run('call("/login",{})'),/応答形式/);
+});
