@@ -157,7 +157,7 @@ function target(s){
   throw Error("認証情報を含むURLは使えません。");
  }
  if(/^[a-z][\w+.-]*:/i.test(s)&&!/^site:/i.test(s))throw Error("HTTPSのURLを入力してください。");
- return engines[$("#engine").value]+encodeURIComponent(s);
+ return (engines[$("#engine").value]||engines.Google)+encodeURIComponent(s);
 }
 function get(k,d,session=false){
  try{return JSON.parse((session?sessionStorage:localStorage).getItem("kz."+k))??d;}catch{return d;}
@@ -185,7 +185,30 @@ function engine(){
  $("#term").placeholder=$("#engine").value+" で検索またはURLを入力";
  put("engine",$("#engine").value);
 }
-$("#engine").value=get("engine","Google");$("#engine").onchange=engine;engine();
+$("#engine").value=get("engine","Google");$("#engine").onchange=()=>{engine();draw();};engine();
+function searchInfo(url){
+ if(!safe(url))return null;
+ const u=new URL(url);
+ if(["www.google.com","google.com","www.google.co.jp","google.co.jp"].includes(u.hostname)&&["/","/search","/webhp"].includes(u.pathname))
+  return {google:true,q:u.searchParams.get("q")||""};
+ for(const base of [engines.Bing,engines.DuckDuckGo]){
+  const b=new URL(base);
+  if(u.origin===b.origin&&u.pathname===b.pathname&&u.searchParams.get("q"))return {google:false,q:u.searchParams.get("q")};
+ }
+ return null;
+}
+function openGoogle(q){
+ window.open(q?engines.Google+encodeURIComponent(q):"https://www.google.com/","_blank","noopener,noreferrer");
+}
+$("#openGoogle").onclick=()=>openGoogle(searchInfo(current().url)?.q);
+$("#wikiSearch").onclick=()=>{
+ const q=searchInfo(current().url)?.q;
+ if(q)go(engines.Wikipedia+encodeURIComponent(q));
+};
+$("#editSearch").onclick=()=>{
+ const q=searchInfo(current().url)?.q||"";
+ go("");$("#term").value=q;$("#term").focus();
+};
 function draw(){
  const normal=tabs.filter(t=>!t.priv);
  put("tabs",normal,true);put("selected",Math.max(0,normal.indexOf(tab)),true);
@@ -206,6 +229,10 @@ function draw(){
  $("#undo").disabled=!closedTabs.length;
  $("#landing").hidden=!!url||!$("#player").hidden;
  $("#viewport").hidden=$("#controls").hidden=!url||!$("#player").hidden;
+ const info=searchInfo(url);
+ $("#searchHelp").hidden=!info||!$("#player").hidden;
+ $("#wikiSearch").hidden=!info?.q;
+ $("#editSearch").textContent=info?.q?"検索語を編集":"検索欄に戻る";
  const marked=marks.some(m=>m.url===url);
  $("#star").textContent=marked?"★":"☆";$("#star").setAttribute("aria-pressed",String(marked));
  for(const id of ["star","copy","share","external","readBtn","findBtn","keyboard"])$("#"+id).disabled=!url;
@@ -219,7 +246,7 @@ function draw(){
  for(const m of [...marks,...(tab.priv?[]:recent)].slice(0,50)){
   const o=node("option",m.title);o.value=m.url;$("#suggest").append(o);
  }
- $("#notice").textContent=(tab.priv?"このタブは端末の履歴に保存されません。":"")+"検索語とURLはOracleを経由します。機密情報の入力は避けてください。";
+ $("#notice").textContent=(tab.priv?"このタブは端末の履歴に保存されません。":"")+($("#engine").value==="GoogleLocal"?"検索語は端末からGoogleに直接送信します。URLはOracle経由で開きます。":"検索語とURLはOracleを経由します。機密情報の入力は避けてください。");
 }
 function pushItem(item){
  tab.list=tab.list.slice(0,tab.i+1).concat(item).slice(-80);tab.i=tab.list.length-1;
@@ -363,7 +390,11 @@ screen.onclick=e=>{if(Date.now()<suppressClickUntil)return;const r=screen.getBou
 for(const [form,input] of [["address","url"],["search","term"]]){
  $("#"+form).onsubmit=e=>{
   e.preventDefault();
-  try{return go(target($("#"+input).value));}catch(err){status.textContent=err.message;}
+  try{
+   const raw=$("#"+input).value.trim(),dest=target(raw);
+   if($("#engine").value==="GoogleLocal"&&dest===engines.Google+encodeURIComponent(raw))return openGoogle(raw);
+   return go(dest);
+  }catch(err){status.textContent=err.message;}
  };
 }
 $("#plus").onclick=()=>add(makeTab(tab.priv));

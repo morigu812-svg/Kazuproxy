@@ -43,3 +43,4 @@ body.loading header:after{content:"";position:absolute;height:2px;background:var
 #exitFull{display:none;position:fixed;right:12px;top:12px;z-index:7;background:var(--paper)}
 #viewport:fullscreen #exitFull,#viewport.focus #exitFull{display:block}
 #screen{touch-action:pan-x pinch-zoom}
+#searchHelp{text-align:center;padding:4px}#searchHelp button{color:var(--blue);font-size:14px}

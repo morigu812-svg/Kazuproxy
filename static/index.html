@@ -50,11 +50,12 @@
 <img class="rose" src="/compass.svg" alt="">
 <h1>Kazuproxy</h1>
 <form id="search" autocomplete="off"><span aria-hidden="true">⚲</span><input id="term" list="suggest" type="search" aria-label="ウェブ検索" autocapitalize="none" required><button aria-label="検索">検索</button></form>
-<div id="choices"><select id="engine" aria-label="検索エンジン"><option>Google</option><option>DuckDuckGo</option><option>Bing</option><option>Wikipedia</option></select><button id="private">履歴を残さないタブ</button></div>
+<div id="choices"><select id="engine" aria-label="検索エンジン"><option>Google</option><option value="GoogleLocal">Google（端末で開く ↗）</option><option>DuckDuckGo</option><option>Bing</option><option>Wikipedia</option></select><button id="private">履歴を残さないタブ</button></div>
 <div id="favorites"></div>
 <p id="notice">検索語とURLはOracleを経由します。機密情報の入力は避けてください。</p>
 </div>
 <div id="player" hidden><video controls playsinline preload="none"></video><button id="closeMovie">動画を閉じる</button></div>
+<div id="searchHelp" hidden><button id="openGoogle">端末でGoogleを開く ↗</button><button id="wikiSearch">Wikipediaで検索</button><button id="editSearch">検索語を編集</button></div>
 <section id="viewport" hidden><button id="exitFull">全画面を終了</button><img id="screen" alt="Oracle側のブラウザ画面" draggable="false" hidden></section>
 <div id="controls" hidden><button data-delta="-520" aria-label="上へ">↑</button><button data-delta="520" aria-label="下へ">↓</button><button id="minus" aria-label="縮小">−</button><button id="zoom">100%</button><button id="more" aria-label="拡大">＋</button><button id="full">全画面</button></div>
 <p id="status" role="status"></p>

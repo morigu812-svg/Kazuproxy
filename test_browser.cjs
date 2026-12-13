@@ -99,3 +99,17 @@ test("Scroll events coalesce during a pending action",async()=>{
  await run('pause(30)');
  assert.ok(run('sent.length===2&&sent[1].delta===50'));
 });
+test("Device Google requires a choice and preserves normal URL navigation",async()=>{
+ const {run,$}=setup();
+ run('let opened=[];window.open=u=>opened.push(u)');
+ $("#engine").value="GoogleLocal";$("#term").value="大阪 & 京都";
+ $("#search").onsubmit({preventDefault(){}});
+ assert.equal(run("opened[0]"),"https://www.google.com/search?q="+encodeURIComponent("大阪 & 京都"));
+ $("#term").value="example.org";await $("#search").onsubmit({preventDefault(){}});
+ assert.equal(run("current().url"),"https://example.org/");
+ assert.equal(run("opened.length"),1);
+ assert.equal(run('searchInfo("https://www.google.com.example/search?q=x")'),null);
+ await run('go("https://www.google.com/search?q=test+word")');
+ assert.equal($("#searchHelp").hidden,false);
+ $("#editSearch").onclick();assert.equal($("#term").value,"test word");
+});
